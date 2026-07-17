@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# 大文件 / 可重新生成的产物(按需取消注释)
+# outputs/*.gif
+# models/*.zip
