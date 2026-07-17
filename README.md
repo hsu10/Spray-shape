@@ -40,7 +40,7 @@ python shape_control/cs_plan_solver.py        # 自检: 解一个半圆
 
 图存到 `outputs/`，模型存到 `models/`。
 
-## 核心结论(先看这个)
+## 核心结论
 
 | 目标 | 最好方法 | 误差 rmse |
 |------|---------|-----------|
@@ -57,7 +57,7 @@ python shape_control/cs_plan_solver.py        # 自检: 解一个半圆
 
 ## 文件说明
 
-### 主线：形状规划（推荐）
+### 主线：形状规划
 | 文件 | 作用 |
 |------|------|
 | `cs_plan_solver.py` | **核心求解器**。建喷斑基一次，`solve(target)` 用 NNLS 秒出方案，`execute(w)` 在真实仿真验证 |
@@ -101,7 +101,7 @@ print("rmse =", solver.rmse(real, target))
 - `pos_half=6.0` / `n_positions=61` —— 候选喷嘴位置范围与数量
 - `domain_x=15.0` —— 基体域半宽，**必须比目标宽出足够余量**，否则喷斑溢出边界会产生假象
 
-## 原理(NNLS 一句话)
+## 原理(NNLS)
 
 涂层 = 各位置喷斑的叠加 → `A · w = target`
 （`A` 每列 = 某位置喷一单位的剖面，`w` = 各位置喷多少）
