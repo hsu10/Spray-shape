@@ -1,116 +1,160 @@
-# shape_control —— 冷喷涂"目标形状"规划
+# shape_control —— 冷喷涂目标形状规划
 
-给定一个**目标横截面形状**（半圆、方块、任意轮廓），算出**喷涂方案**（每个位置喷多少），
-并在原有 2D 冷喷涂仿真里验证。
+给定目标形状（公式或 STL），用运动规划算出一条喷嘴轨迹（喷涂点位置、走速、喷嘴高度和喷头方向），并用仿真验证。
 
-## ⚠️ 依赖说明(重要)
+**本仓库不能独立运行。** 它放在 `cs_simulation/shape_control/` 下，只调用上级目录的仿真代码和参数文件。
 
-**本仓库不能独立运行。** 它是 `cs_simulation` 项目的一个子模块，依赖上级目录的仿真代码：
-`read_parameters` / `creat_geometry` / `get_nozzle_trajectory` / `simulationCore_2d` 和 `Parameter.ini`。
+## 文件
 
-正确的放置位置：
+三维规划的代码都在 `plan3d/` 文件夹里；`cs_process.py`、`_paths.py` 二维和三维共用，留在本层。
 
-```
-cs_simulation/                 ← 主项目(含 Parameter.ini 和上述模块)
-├── read_parameters.py
-├── simulationCore_2d.py
-├── Parameter.ini
-└── shape_control/             ← 本仓库放这里
-    ├── cs_plan_solver.py
-    └── ...
-```
-
-`_paths.py` 会自动把上级目录加入 `sys.path` 并切换工作目录，所以放对位置后即可直接运行。
-
-> 本文件夹**不修改**上级目录的任何原有代码，只调用它们。
-
-## 依赖
-
-`numpy` `scipy` `matplotlib` `torch`（RL 部分另需 `stable-baselines3` `gymnasium`）
+| 文件 | 作用 |
+|------|------|
+| `cs_process.py` | 参数和实验数据的统一入口（二维和三维共用）。规划器用到的物理量都从这里读，文件头写了每个量的来源 |
+| `plan3d/cs_plan3d.py` | 三维规划的入口：规划器 `Planner3D`（参数、网格、统计）和命令行 |
+| `plan3d/plan3d_route.py` | 从形状生成初始路线：轮廓、平行笔画、笔画方向、排序和连接、初始走速 |
+| `plan3d/plan3d_motion.py` | 运动规划：B 样条轨迹、起点选择、"优化 → 仿真 → 更新模型"、喷嘴抬高/转头的平滑 |
+| `plan3d/plan3d_deposit.py` | 沉积模型：逐点的 `Sim3D`（numpy）、成批的 `Sim3DTorch`（GPU）、优化用的线性 FFT 模型 |
+| `plan3d/plan3d_io.py` | 示例形状、STL 读取、存轨迹和路线表、出总图 |
+| `plan3d/plan3d_check.py` | 核对：单道截面 vs 实测、一小段轨迹 vs 三维主仿真（`--core`） |
+| `plan3d/cs_plan3d_animate.py` | 三维喷涂过程动画 |
+| `cs_track_planner.py`、`cs_track_animate.py` | 二维（截面）规划和动画 |
+| `outputs/` | 图、动画、轨迹和路线表 |
+| `legacy/` | 旧版内容，留档备查（见最后一节） |
 
 ## 怎么跑
 
 ```bash
-# 1) 激活项目虚拟环境
-source "../../cs/bin/activate"
+cd cs_simulation
+source ../../cs/bin/activate
 
-# 2) 直接运行(在哪个目录都行, 脚本会自己找上级的 Parameter.ini)
-python shape_control/cs_plan_solver.py        # 自检: 解一个半圆
+python shape_control/cs_process.py                 # 打印读到的全部参数
+python shape_control/plan3d/cs_plan3d.py                  # 规划默认的 5 个示例, 出总图 outputs/plan3d_demo.png
+python shape_control/plan3d/cs_plan3d.py berlin_bear      # 只规划指定的示例(可写几个名字)
+python shape_control/plan3d/cs_plan3d.py --core           # 另外核对快速模型(单道截面 vs 实测, 一小段轨迹 vs 三维主仿真)
+python shape_control/plan3d/cs_plan3d.py --feed 5         # 送粉率 1/min(默认 Parameter_3d.ini 里的 4; 实验做过 5 和 7)
+python shape_control/plan3d/cs_plan3d.py --vertical       # 喷嘴竖直(默认喷头跟随涂层表面法向)
+python shape_control/plan3d/cs_plan3d.py --backend numpy  # 仿真逐点用 numpy 算(默认 auto: 有 CUDA GPU 就用 PyTorch 成批算)
+python shape_control/plan3d/cs_plan3d.py --no-edge-weight # 不加权(默认竖直墙附近的误差权重降低, 见"方法"第 3 条); 输出文件名带 _noweight
+python shape_control/plan3d/cs_plan3d.py tian_40x6x1 --start rings   # 指定起点: rings 一圈圈 / passes 平行笔画 / auto(默认, 自动选); 文件名带 _rings/_passes
+python shape_control/plan3d/cs_plan3d_animate.py berlin_bear   # 动画, 选项同上
 ```
 
-图存到 `outputs/`，模型存到 `models/`。
+示例：`dome_30x20x3`、`wedge_30x16x2.5`、`two_bumps`、`tian_40x6x1`、`frustum_45x4`、`berlin_bear`（一只直立的熊的浮雕）。
 
-## 核心结论
+依赖：`numpy` `scipy` `matplotlib` `pillow` `icecream` `shapely` `contourpy`；读 STL 要 `trimesh`；GPU 仿真要 `torch`（没有就自动用 numpy）；
+`--core` 还要三维主仿真的依赖（`trimesh` `shapely` `alphashape` `imageio` `pyrender` `open3d`）。
 
-| 目标 | 最好方法 | 误差 rmse |
-|------|---------|-----------|
-| 半圆 | 细喷斑 + NNLS | **0.005 mm** |
-| 方块 | 细喷斑 + NNLS | 0.026 mm |
-| 任意形状"秒出" | 监督网络(模仿 NNLS) | < 0.01 mm |
+## 用自己的形状
 
-**两个关键**：
-1. **喷斑要细**：默认 `nozzle_r=8mm`(喷斑 FWHM 3.6mm)比目标特征还宽 → 边缘只能是模糊圆角。
-   改到 `nozzle_r=2mm` 才能做出锐利边缘。
-2. **用对算法**：「做某个指定形状」是**静态优化/反卷积**问题，NNLS 毫秒级最优。
-   **不要用 RL** —— 试了 9 版，又慢又反复陷入"站边缘斜喷"的局部最优。
-   RL 只在需要**在线闭环抗扰动**(有实时测量)时才值得。
+**STL（推荐）**
 
-## 文件说明
+```bash
+python shape_control/plan3d/cs_plan3d.py --stl ../stl_file/my_part.stl
+python shape_control/plan3d/cs_plan3d.py --stl gate.stl --rot-x -90 --size 90 --height 3   # 立着的模型放倒, 做成 90 mm 宽、3 mm 高的浮雕
+```
 
-### 主线：形状规划
-| 文件 | 作用 |
-|------|------|
-| `cs_plan_solver.py` | **核心求解器**。建喷斑基一次，`solve(target)` 用 NNLS 秒出方案，`execute(w)` 在真实仿真验证 |
-| `cs_plan_train.py` | 训练"形状→方案"监督网络(约1分钟) → `models/cs_plan_net.pt`, `outputs/cs_plan_generalization.png` |
-| `demo_semicircle_nnls.py` | 半圆完美复现(rmse 0.005) |
-| `demo_cube.py` | 方块/正方体(NNLS vs 神经网络对比) |
+- 单位 mm，z 轴垂直基板朝上。目标高度 = 顶面到模型最低点的距离（`--base-z Z` 指定基板上表面的 z）。
+- 只认顶面：每个 (x, y) 一个高度，悬垂和空腔当成实心，运行时会提示多出的体积。
+- 位置：xy 已在基板范围（x 0–110、y 0–110 mm）内就保持原位，否则放到基板中心；`--at X Y` 指定包围盒中心放哪。
+- `--rot-x/--rot-y/--rot-z` 先旋转，`--size W` 等比缩放到平面里大的那边 W mm，`--height H` 只压缩高度到 H mm。
+- WSL 里 Windows 盘的路径是 `/mnt/d/...`。
 
-### 分析实验
-| 文件 | 作用 |
-|------|------|
-| `demo_angle_effect.py` | 固定位置只变入射角 → 越斜沉积越少、越低矮 |
-| `compare_incidence_angles.py` | 不同入射角的涂层对比 |
-
-### RL 那条线（已被取代，保留备查）
-| 文件 | 作用 |
-|------|------|
-| `cs_rl_env.py` | Gymnasium 环境(喷嘴位姿=动作, 涂层剖面=状态) |
-| `cs_rl_train.py` | PPO 训练 |
-| `cs_rl_animate.py` | 把策略喷涂过程做成 gif |
-
-> 注意：RL 模型 `.zip` 已被删除，`cs_rl_animate.py` 需要先重新训练才有模型可加载。
-> `outputs/cs_rl_animation*.gif` 是之前训练结果的留档。
-
-## 用你自己的目标形状
+**公式（Python）**
 
 ```python
-from cs_plan_solver import SprayPlanSolver
-import numpy as np
+import sys; sys.path.insert(0, "shape_control/plan3d")
+import numpy as np, cs_plan3d, plan3d_io                    # 先 import cs_plan3d(它会把上一层的 _paths、cs_process 加进路径)
 
-solver = SprayPlanSolver()          # 首次会建喷斑基(几秒)
-x = solver.x_roi                    # 横坐标网格
-target = 0.25 * np.exp(-0.5*(x/2)**2)   # ← 换成任意目标高度曲线
-
-w = solver.solve(target)            # 喷涂方案: 每个位置喷多少(>=0)
-real = solver.execute(w)            # 真实非线性仿真执行
-print("rmse =", solver.rmse(real, target))
+pl = cs_plan3d.Planner3D()                                  # 可选 feed_rpm=5, tilt=False, start="rings", edge_weight=False ...
+dome = lambda X, Y: 2.0 * np.clip(1 - (np.hypot(X - 55, Y - 55) / 15) ** 2, 0, None)   # 基板坐标 mm -> 高度 mm
+plan = pl.plan(dome)
+plan3d_io.save(pl, "my_dome", plan)
+plan3d_io.figure(pl, {"my_dome": plan}, "plan3d_my_dome")
 ```
 
-关键参数在 `SprayPlanSolver(...)`：
-- `nozzle_r=2.0` —— 喷斑大小，**越小边缘越锐**
-- `pos_half=6.0` / `n_positions=61` —— 候选喷嘴位置范围与数量
-- `domain_x=15.0` —— 基体域半宽，**必须比目标宽出足够余量**，否则喷斑溢出边界会产生假象
+**容易做好的形状**：最窄处不小于约 9 mm（喷斑直径）；坡度不超过 45°（喷头最大倾斜）；边缘圆滑（竖直的墙会被喷成 2–3 mm 宽的斜坡，
+墙边的误差加权也去不掉，加权只让它不再连累内部）。
 
-## 原理(NNLS)
+## 输出（`outputs/`）
 
-涂层 = 各位置喷斑的叠加 → `A · w = target`
-（`A` 每列 = 某位置喷一单位的剖面，`w` = 各位置喷多少）
+- `plan3d_<名字>_traj.npy`：1 ms 一个点的完整轨迹，6 × N：喷嘴位置 x、y、z（mm）和转角（主仿真的欧拉角 ZYX，度），三维主仿真能直接读。
+- `plan3d_<名字>_route.csv`：每 10 ms 一行：时刻、喷涂点 x、y、喷嘴位置 x、y、z、转角、走速，适合机械臂按固定周期接收。
+- `plan3d_<名字>.npz`：仿真高度图、目标高度图和路线。
+- `plan3d_demo.png` 或 `plan3d_<名字>_overview.png`：目标、仿真结果、误差、截面、轨迹；`plan3d_anim_<名字>.gif`：动画。
 
-已知 `target` 反解 `w`，且**只能加料不能减料**（`w ≥ 0`）：
+## 方法：运动规划
 
-```
-minimize ‖A·w − target‖²   subject to   w ≥ 0      ← 这就是 NNLS
-```
+轨迹本身是优化变量，一次求出一条轨迹，不在几种走法之间挑。
 
-`scipy.optimize.nnls` 毫秒级给出最优解。解出的方案会在**边缘多喷**，
-用额外的料对抗喷斑模糊、把边缘"顶"起来 —— 这正是反卷积的精髓。
+1. **轨迹的表示**：时间上的均匀三次 B 样条，控制点每 10 ms 一个，再加一个整条轨迹的时间尺度，所以路径怎么走、哪里快慢、
+   整体喷多久是一起定的。控制点的二阶差分 / dt² 就是曲线在节点处的加速度，节点之间是线性插值，所以约束住控制点
+   就约束住了整条曲线，转弯也在里面。
+2. **约束**：喷嘴端点的真实加速度（路径 + 喷嘴抬高 + 转喷头，喷距 30 mm 是转头的力臂）不超过 0.97 × 2 m/s²，
+   路径本身也不超过。仿真时再把抬高/转头只在超限的地方局部平滑，直到 1 ms 轨迹上喷嘴位置的二阶差分处处 ≤ 0.98 × 2 m/s²。
+   运行时打印的 `tip accel` 就是直接对输出轨迹算的。
+3. **目标**：仿真高度和目标的加权均方误差（加权最小二乘）。优化用平基板上的线性沉积模型（停留时间卷积喷斑核，FFT，梯度解析），乘上增益图、
+   加上残差场，让它和上一次非线性仿真完全一致（斜面、喷头倾斜、入射角效率、沿法向生长都在仿真里）。
+   求解：增广拉格朗日 + L-BFGS-B；整条轨迹的时间尺度变量放大 √(变量数) 倍再交给优化器（它的梯度是所有点的和，
+   不放大的话 L-BFGS 收敛极慢，见下面的更正记录）。
+   **权重**（`plan3d_motion.edge_weights`）：坡度超过 60° 的竖直墙喷斑做不出来（单道半高宽约 3 mm，墙会被喷成 2–3 mm 宽的斜坡），
+   墙边的误差躲不掉；不加权时优化为了少欠一点墙边，会把整个内部喷高。离墙一个喷斑半径以内，权重 = 1 / (1 + (r / r0)²)：
+   r 是目标被喷斑核抹平后和目标的差（喷斑本身做不到的那部分），r0 让和整个目标一样高的竖直墙在墙根、墙顶的权重是 0.2；
+   矮的墙降得少（穹顶边缘 0.4 mm 高的竖直边最低 0.64）。没有这种墙的形状（楔形、双峰、台、自带的熊）权重全是 1，结果不变。
+   墙在 0.1 mm 的仿真网格上找（0.5 mm 的求解网格上 1 mm 高的台阶算出来不到 60°）。初始走速、起点比较、各轮取最好的一轮
+   都用加权误差；打印的 rmse 仍不加权，和以前可比。
+   效果（2026-11-22，GPU，每种各跑一次）：rmse 都没变（Buddy Bear 浮雕 0.134，田字 0.112–0.117 对 0.111–0.113，
+   穹顶 0.053 对 0.054），误差在区域之间重新分配。Buddy Bear 轮廓内 3 mm 以外的误差降了约 20%（>6 mm：0.057 → 0.043，
+   3–6 mm：0.099 → 0.081），墙边 3 mm 内、墙外、落到目标外的材料不变；田字笔画顶部（离墙 1 mm 以上）的误差降了 20–30%
+   （平行笔画 0.065–0.069 → 0.055，一圈圈 0.057 → 0.040），墙外多溢出一点，目标加外 5 mm 的总误差 0.184 → 0.188–0.189。
+4. **起点**：三条初始路线各在线性模型上优化一次（不仿真，几秒），取模型误差最小的：
+   - 横跨形状长轴的平行笔画（间距 2 mm，只在目标轮廓里）；
+   - 掉头次数最少方向的平行笔画；
+   - 一圈圈沿轮廓走（轮廓逐层往里缩 2 mm，每层的边界是一圈，几乎没有掉头）。
+   笔画之间、圈之间都在目标内部走最短路，顺着切线从基板边进出；笔画的先后和方向用贪心 + 2-opt/or-opt 排。
+   和横跨长轴的相差不到 5% 时取横跨长轴的（线性模型不含斜坡效应，而斜坡效应偏向笔画横穿斜坡；这个 5% 是从
+   6 个测试形状的结果定的）。等高、肢体多的形状（熊）选中的是一圈圈：熊从折线的 0.041–0.050 mm 降到 0.036 mm。
+   田字不加权时按这条规则选的是平行笔画，两种起点的 rmse 差不多（0.113 对一圈圈的 0.111），但平行笔画的端点和掉头
+   都在墙边，笔画顶部最高 1.28 mm（目标 1 mm）、顶部误差 0.065–0.069，一圈圈是 1.21 mm、0.057（2026-11-22 的对比）。
+   在笔画里掉头，减速、加速多停的时间约 v/a，多喷的材料约 Q·v/a（田字 40 mm/s、2 m/s² 时约 1.6 mm³，摊在喷斑里约 0.2 mm），
+   加速度有上限就躲不掉。线性模型的排序也会错：送粉率 5 时它给平行笔画 0.073、一圈圈 0.078，仿真后反过来，
+   平行笔画 0.126、一圈圈 0.115。所以可以用 `--start rings|passes`（`Planner3D(start=...)`）直接指定，只试那一类起点。
+   但一圈圈也有自己的毛病：圈往里缩到形状中线时会起皱。Buddy Bear 浮雕（宽、内部高度有起伏）用一圈圈是 0.149，
+   平行笔画是 0.134，轮廓内 6 mm 以外的误差 0.100 对 0.043。所以不能简单地"有墙就用一圈圈"。
+5. **校正**：仿真起点，然后 3 轮"按当前模型优化 → 仿真 → 更新增益图、残差场和喷嘴的抬高/转头运动"。保留（加权）误差最小的一轮；
+   某一轮变差就回到最好的一轮、模型修正取平均再试。共 4 次仿真。
+
+误差（rmse）在目标附近算：沿 y 是目标外扩一个喷斑半径加 3 mm，沿 x 是整块基板。仿真整块基板，`off target` 统计整块基板上落在目标外的材料。
+
+## 约定和限制
+
+- 机械臂限制是使用者给定的（项目文件里没有），写在 `cs_process.py`：喷嘴端点加速度 ≤ 2 m/s²（`ROBOT_ACCEL_MAX_M_S2`），
+  走速 0–1500 mm/s（`ROBOT_SPEED_MAX_MM_S`），初始路线的笔画间距 2 mm（`TRACK_STEP_MM`，实验只做过 0.5–1.5 mm）。
+- 喷嘴随涂层抬高，始终保持 30 mm 喷距（模型只在这个喷距上核对过）。喷头默认跟随喷斑中心一带涂层的平均法向，最大倾斜 45°
+  （按角度辨识的实验只做到 45°）。
+- 送粉一直开着（启停有较长的过渡），所以不在基板上启停，进出基板、掉头、连接时的沉积都算进仿真。
+- 入射角效率来自参数辨识里每个喷射角（0/15/30/45°）单独拟合的参数（`cs_process.angle_efficiency`）：316L 为
+  0.83 / 0.70 / 0.14，铜为 0.74 / 0.58 / 0.38；45° 以上按 30°→45° 的斜率外推到 0（假设）。三维用 `Parameter_3d.ini` 的粉末材料。
+- 沉积模型只用 250–500 mm/s 的单道实验核对过；规划出的走速 96–99% 的时间低于这个范围，这部分的沉积量是外推的。
+- GPU 仿真每 16 个 1 ms 点一批：同一批里的点用批开始时的高度算法向和喷嘴抬高，和逐点算相比高度差约 0.001 mm。
+  GPU 上累加的顺序不固定，结果每次略有不同；要完全可复现用 `--backend numpy`。
+- 优化对很小的扰动敏感：同一个形状，后端不同或数值舍入不同，最终 rmse 可能差约 10%（例如双峰 0.028–0.031 mm）。
+- 1 个仿真步 = 1 ms。主仿真 `simulationCore_3d.py` 的倾斜喷嘴公式和 NaN 问题在使用者同意后于 2026-11-16/17 修过
+  （只改了 `simulation_start_3d` 和 `triangle_normal`）。
+
+## 更正记录
+
+- **2026-11-18**：之前的走法（现在在 `legacy/` 里）只在 1 mm 一个的路线节点上检查加速度，并把 √(1.6² + 1.2²) = 2 当作
+  喷嘴端点的上界打印。这不是上界：节点之间是折线，掉头处是尖角，两部分的方向也不垂直。对当时输出的轨迹直接算，
+  喷嘴端点加速度 21 ms 平滑后 99% 分位 1.8–2.7 m/s²、最大 3.2–7.8 m/s²，超过了 2 m/s²，所以当时的 rmse 偏乐观
+  （把节点加速度降一半、让实际轨迹落在限值内，楔形从 0.033 变成 0.054 mm，双峰从 0.034 变成 0.069 mm）。
+- **2026-11-19**：运动规划的时间尺度变量原来没有缩放，L-BFGS 每一步都用完迭代次数也没收敛，结果靠拉长整体时间来满足
+  加速度约束、到处多喷（熊多喷 15%）。缩放后熊从 0.112 降到约 0.05 mm。
+
+## 旧版（`legacy/`）
+
+- `cs_plan3d_all_modes.py`：整理代码前的完整版（2026-11-19），含已删掉的走法：`routes`（几种由形状生成的路线都算一遍、取最好的）、
+  `path`（沿 x 来回扫描）、`passes`（每一遍横穿基板，走速在实验范围内）、`gated`（假设能随时停粉）。不再维护，
+  运行要复制回 `shape_control/`。`outputs/` 里文件名带 `_routes`、`_path`、`_passes`、`_gated` 的是这些走法当时的输出。
+- `cs_plan3d_torch_optimizer.py`：轨迹优化放到 GPU 上的尝试（整体只快约 1.5 倍，结果每次略有不同，所以主程序没用）。
+- 更早的 2 mm 喷嘴 NNLS 求解器、监督网络、RL，有自己的 README。

@@ -4,6 +4,9 @@ __pycache__/
 *.egg-info/
 .ipynb_checkpoints/
 
-# 大文件 / 可重新生成的产物(按需取消注释)
-# outputs/*.gif
+# 大文件 / 可重新生成的产物(保留 outputs/*.png 总览图)
+outputs/*.gif
+outputs/*.npy
+outputs/*.npz
+outputs/*.csv
 # models/*.zip
