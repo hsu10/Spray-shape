@@ -38,7 +38,7 @@ INIT_PATH_SHARE = 0.8   # 初始路线解走速时, 路径可用的加速度占�
 
 class Planner3D:
     def __init__(self, feed_rpm=None, track_step=None, tilt=True, backend="auto", batch=16, a_max=None, v_top=None,
-                 solve_grid=0.5, margin=2.0, edge_weight=True, start="auto"):
+                 solve_grid=0.5, margin=2.0, edge_weight=True, start="auto", layers=None):
         """
         feed_rpm   : 送粉率 1/min; None = Parameter_3d.ini 里的值
         track_step : 初始路线的笔画间距 mm; None = cs_process.TRACK_STEP_MM(使用者定的 2 mm)
@@ -52,10 +52,14 @@ class Planner3D:
         edge_weight: 加权最小二乘(默认): 目标里喷不出来的竖直墙附近误差权重降低(见 plan3d_motion.edge_weights)
         start      : 起点(初始路线): "auto"(默认, 平行笔画和一圈圈都试, 取线性模型误差小的) / "rings"(只用一圈圈沿轮廓走)
                      / "passes"(只用平行笔画, 两个方向里取)
+        layers     : 错位叠加层数; None(默认) = 按推进前沿瞬态坡度 <= 45° 自动决定(见 plan3d_motion.choose_layers)
         """
         if start not in ("auto", "rings", "passes"):
             raise ValueError(f"start 只能是 auto / rings / passes, 不是 {start!r}")
+        if layers is not None and int(layers) < 1:
+            raise ValueError(f"layers 必须 >= 1, 不是 {layers!r}")
         self.start = start
+        self.layers = None if layers is None else int(layers)
         exp = cs_process.experiments()
         self.feed_rpm = feed_rpm
         self.p = cs_process.params_3d(feed_rpm)
@@ -148,17 +152,19 @@ def add_arguments(ap):
     ap.add_argument("--no-edge-weight", action="store_true", help="不加权: 竖直墙附近的误差和别处一样算(默认墙边权重降低)")
     ap.add_argument("--start", choices=("auto", "rings", "passes"), default="auto",
                     help="起点: auto(默认, 都试, 取线性模型误差小的) / rings(一圈圈沿轮廓走, 墙边不掉头) / passes(平行笔画)")
+    ap.add_argument("--layers", type=int, help="错位叠加层数; 不给 = 按推进前沿单层临界高度(45°)自动决定; 文件名带 _L<层数>")
 
 
 def planner_from_args(args):
     return Planner3D(feed_rpm=args.feed, track_step=args.track_step, tilt=not args.vertical, backend=args.backend, batch=args.batch,
-                     edge_weight=not args.no_edge_weight, start=args.start)
+                     edge_weight=not args.no_edge_weight, start=args.start, layers=args.layers)
 
 
 def output_tag(args):
     """输出文件名的后缀: 默认设置不带后缀。"""
     return (("_vertical" if args.vertical else "") + ("" if args.feed is None else f"_feed{args.feed:g}")
-            + ("_noweight" if args.no_edge_weight else "") + ("" if args.start == "auto" else f"_{args.start}"))
+            + ("_noweight" if args.no_edge_weight else "") + ("" if args.start == "auto" else f"_{args.start}")
+            + ("" if args.layers is None else f"_L{args.layers}"))
 
 
 def targets_from_args(pl, args):

@@ -115,19 +115,25 @@ def principal_angle(foot):
     return float(np.arctan2(e[1], e[0]))
 
 
-def pass_lines(foot, theta, step):
+def pass_lines(foot, theta, step, phase=0.0):
     """
     沿方向 theta 的平行笔画: 线间距 step, 最外两条离轮廓半个间距; 每条线和目标轮廓相交的每一段是一笔,
     两头各缩进半个间距(掉头留在轮廓里面)。带洞的形状, 一条线会被洞切成几笔。
+    phase in [0, 1): 多层错位时的横向相位偏移(占一个间距的比例); phase > 0 时各线落在上一层相邻线的空隙里。
     """
     from shapely.geometry import LineString
     u, nrm = np.array([np.cos(theta), np.sin(theta)]), np.array([-np.sin(theta), np.cos(theta)])
     pts = np.vstack([np.asarray(p.exterior.coords) for p in getattr(foot, "geoms", [foot]) if p.geom_type == "Polygon"])
     pn, pu = pts @ nrm, pts @ u
     half, mid = 0.5 * (pu.max() - pu.min()) + 10.0, 0.5 * (pu.max() + pu.min())
-    offs = list(np.arange(pn.min() + 0.5 * step, pn.max() - 0.5 * step + 1e-9, step))
-    if not offs or (pn.max() - 0.5 * step) - offs[-1] > 0.4 * step:
-        offs.append(pn.max() - 0.5 * step)
+    if phase > 1e-9:
+        offs = list(np.arange(pn.min() + (0.5 + phase) * step, pn.max() - 0.5 * step + 1e-9, step))
+        if not offs:
+            return pass_lines(foot, theta, step, 0.0)
+    else:
+        offs = list(np.arange(pn.min() + 0.5 * step, pn.max() - 0.5 * step + 1e-9, step))
+        if not offs or (pn.max() - 0.5 * step) - offs[-1] > 0.4 * step:
+            offs.append(pn.max() - 0.5 * step)
     out = []
     for o in offs:
         seg = foot.intersection(LineString([o * nrm + (mid - half) * u, o * nrm + (mid + half) * u]))
@@ -137,6 +143,8 @@ def pass_lines(foot, theta, step):
             a, b = np.asarray(part.coords)[0], np.asarray(part.coords)[-1]
             v = (b - a) / np.hypot(*(b - a))
             out.append(_densify(np.array([a + 0.5 * step * v, b - 0.5 * step * v]), 1.0))
+    if not out and phase > 1e-9:
+        return pass_lines(foot, theta, step, 0.0)
     return out
 
 
@@ -152,9 +160,9 @@ def pass_direction(foot, step):
     return best[1]
 
 
-def ring_paths(foot, step):
+def ring_paths(foot, step, phase=0.0):
     """
-    轮廓逐层往里缩: 第一层缩 step/2, 以后每层再缩 step; 每层多边形的边界(外边和洞边)各是一圈路径。
+    轮廓逐层往里缩: 第一层缩 (0.5 + phase) * step, 以后每层再缩 step; 每层多边形的边界(外边和洞边)各是一圈路径。
     最后剩下的细芯(比一个间距窄、但离最内一圈超过半个间距)也补上它的边界。带洞、分叉、几块分开的形状都适用。
     """
     def rings_of(geom):
@@ -167,7 +175,7 @@ def ring_paths(foot, step):
                     out.append(np.asarray(ring.coords)[:-1])
         return out
 
-    rings, d, last = [], 0.5 * step, None
+    rings, d, last = [], (0.5 + phase) * step, None
     while True:
         inner = foot.buffer(-d)
         if inner.is_empty:
@@ -178,15 +186,18 @@ def ring_paths(foot, step):
         core = foot.buffer(-(last + 0.5 * step))
         if not core.is_empty:
             rings += rings_of(core)
+    if not rings and phase > 1e-9:
+        return ring_paths(foot, step, 0.0)
     return [_smooth_closed(r) for r in rings if len(r) >= 3]
 
 
 # -------------------------------------------------------------------- 串成一条路线
-def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
+def build_route(foot, pieces, closed, plate, cx, cy, g, R0, extra_layers=()):
     """
-    把一段段路径串成一条连续路线(折线, 约 1 mm 一个点)。pieces: 平行笔画(closed=False)或圈(closed=True)。
+    把一段段路径串成一条连续路线(折线, 约 1 mm 一个点)。pieces: 第一层的平行笔画(closed=False)或圈(closed=True);
+    extra_layers: 后续各层的笔画/圈列表(多层错位叠加时层间在目标内部直接衔接, 全程只从基板边进一次、出一次)。
       入口: 顺着切线从基板边直线进来(笔画只能从两头进, 圈可以从任意一点、两个方向进);
-      出口: 同样顺着某一点的切线直线出去(哪条边都行)。选直线短、经过目标少的(每经过目标 1 mm 按多走 CROSS_COST mm 算);
+      出口: 同样顺着最后一层某一点的切线直线出去(哪条边都行)。选直线短、经过目标少的(每经过目标 1 mm 按多走 CROSS_COST mm 算);
             出口还要避开进来的那条线。
       连接: 在目标轮廓里走最短路(网格上的 Dijkstra), 不跨空白处; 只有几块分开的形状之间才走直线。
       笔画的顺序: 端点 u = 2k + e(第 k 笔的头 e=0 / 尾 e=1); 代价 = 进来 + 各段连接(长度 + TURN_COST * 拐弯) + 出去。
@@ -195,7 +206,7 @@ def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
       圈的顺序: 每走完一圈(圈够大时最后 RING_SKIP 个点不走), 去沿目标内部离得最近的下一圈, 在最近点前后挑一个连接点,
             斜着接上、离开和进入都不急转。
     """
-    lines = pieces
+    all_layers = [pieces, *extra_layers]
     import shapely
     from scipy.sparse.csgraph import dijkstra
     from scipy.spatial import KDTree as cKDTree
@@ -257,12 +268,12 @@ def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
     def ring_tangents(R):
         return unit(np.roll(R, -1, axis=0) - np.roll(R, 1, axis=0))
 
-    def ends(k, leave=False):
+    def ends(seq, k, leave=False):
         """
         第 k 段上可以开始走(leave=True: 可以离开)的点和方向: 圈的每个点两个方向都行; 笔画只有两头,
         方向是从那一头走进笔画(leave=True: 从那一头沿笔画走出去)。
         """
-        R = pieces[k]
+        R = seq[k]
         if closed:
             t, idx = ring_tangents(R), np.arange(len(R))
             return np.r_[idx, idx], np.vstack((t, -t))
@@ -277,7 +288,7 @@ def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
         part = np.vstack((R[1:], R[:1]))
         return part, R[0].copy(), R[-1].copy()
 
-    def order():
+    def order(lines):
         """每笔进入的端点, 按走的先后。"""
         nl = len(lines)
         Pe = np.array([[R[0], R[-1]] for R in lines]).reshape(-1, 2)
@@ -342,51 +353,19 @@ def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
                 best = (total(t), t)
         return best[1]
 
-    if not closed:                                                   # 笔画: 按 order() 的顺序走
-        out = []
-        for u in order():
-            k, e = divmod(u, 2)
-            R = lines[k] if e == 0 else lines[k][::-1]
-            if not out:                                              # 第一笔: 顺着笔画方向从基板边直线进来
-                t_in = unit(R[1] - R[0])
-                lam = float(to_plate(R[:1], -t_in[None, :])[0])
-                out = [_densify(np.array([R[0] - lam * t_in, R[0]]), 1.0), R[1:]]
-                entry = LineString([R[0] - lam * t_in, R[0]])
-            else:
-                src = int(tree.query(cur)[1])
-                pred = dijkstra(graph, directed=False, indices=src, return_predecessors=True)[1]
-                out += [connector(cur, R[0], pred, src), R[1:]]
-            cur, before = R[-1].copy(), R[-2].copy()
-    else:                                                            # 圈: 先找入口, 再一圈接一圈
-        best = None
-        for k in range(len(pieces)):
-            idx, t = ends(k)
-            p = pieces[k][idx]
-            lam = to_plate(p, -t)
-            cost = lam + CROSS_COST * crossing(p - lam[:, None] * t, p)
-            j = int(np.argmin(cost))
-            if best is None or cost[j] < best[0]:
-                best = (float(cost[j]), k, int(idx[j]), t[j], float(lam[j]))
-        _, first, e, t_in, lam = best
-        R = np.roll(pieces[first], -e, axis=0)
-        if np.dot(R[1] - R[0], t_in) < 0:                           # 顺着进来的方向绕这一圈
-            R = np.vstack((R[:1], R[:0:-1]))
-        part, cur, before = walk(R)
-        out = [_densify(np.array([R[0] - lam * t_in, R[0]]), 1.0), part]
-        entry = LineString([R[0] - lam * t_in, R[0]])
-        todo = [k for k in range(len(pieces)) if k != first]
+    def walk_rings(seq, todo, out, cur, before):
         while todo:
             src = int(tree.query(cur)[1])
             dist, pred = dijkstra(graph, directed=False, indices=src, return_predecessors=True)
             go, best = cur - before, None
             for k in todo:                                           # 沿目标内部离得最近的下一圈
-                dk = dist[tree.query(pieces[k])[1]]
+                dk = dist[tree.query(seq[k])[1]]
                 i = int(np.argmin(dk))
-                val = dk[i] if np.isfinite(dk[i]) else 1e6 + float(np.hypot(*(pieces[k][i] - cur)))
+                val = dk[i] if np.isfinite(dk[i]) else 1e6 + float(np.hypot(*(seq[k][i] - cur)))
                 if best is None or val < best[0]:
                     best = (val, k, i)
             _, k, i = best
-            R = pieces[k]
+            R = seq[k]
             t_n, pick = ring_tangents(R), None                       # 在最近点前后挑连接点: 斜着过去, 离开和进入都不急转
             for half in (8, 16):
                 for j in (np.arange(-half, half + 1) + i) % len(R):
@@ -411,15 +390,68 @@ def build_route(foot, pieces, closed, plate, cx, cy, g, R0):
             part, cur, before = walk(R)
             out += [conn, part]
             todo.remove(k)
+        return cur, before
 
-    # 出口: 顺着某一笔的方向直线出去; 在目标附近和进来的直线挨着(一个喷斑半径以内)的部分也算作经过目标
+    out = []
+    for l_idx, seq in enumerate(all_layers):
+        if not closed:                                               # 笔画: 按 order() 的顺序走; 后续层选离当前位置更近的一头接上
+            tour = order(seq)
+            if l_idx > 0:
+                src = int(tree.query(cur)[1])
+                dist = dijkstra(graph, directed=False, indices=src)
+                p_fwd = seq[tour[0] // 2][0 if tour[0] % 2 == 0 else -1]
+                u_rev = tour[-1] ^ 1
+                p_rev = seq[u_rev // 2][0 if u_rev % 2 == 0 else -1]
+                d_fwd = dist[tree.query(p_fwd)[1]]
+                d_rev = dist[tree.query(p_rev)[1]]
+                if (d_rev if np.isfinite(d_rev) else 1e6 + np.hypot(*(p_rev - cur))) < (
+                        d_fwd if np.isfinite(d_fwd) else 1e6 + np.hypot(*(p_fwd - cur))):
+                    tour = [u ^ 1 for u in tour[::-1]]
+            for u in tour:
+                k, e = divmod(u, 2)
+                R = seq[k] if e == 0 else seq[k][::-1]
+                if not out:                                          # 第一层第一笔: 顺着笔画方向从基板边直线进来
+                    t_in = unit(R[1] - R[0])
+                    lam = float(to_plate(R[:1], -t_in[None, :])[0])
+                    out = [_densify(np.array([R[0] - lam * t_in, R[0]]), 1.0), R[1:]]
+                    entry = LineString([R[0] - lam * t_in, R[0]])
+                else:
+                    src = int(tree.query(cur)[1])
+                    pred = dijkstra(graph, directed=False, indices=src, return_predecessors=True)[1]
+                    out += [connector(cur, R[0], pred, src), R[1:]]
+                cur, before = R[-1].copy(), R[-2].copy()
+        else:                                                        # 圈: 第一层先找入口, 之后各圈及后续层均就近顺切线衔接
+            if l_idx == 0:
+                best = None
+                for k in range(len(seq)):
+                    idx, t = ends(seq, k)
+                    p = seq[k][idx]
+                    lam = to_plate(p, -t)
+                    cost = lam + CROSS_COST * crossing(p - lam[:, None] * t, p)
+                    j = int(np.argmin(cost))
+                    if best is None or cost[j] < best[0]:
+                        best = (float(cost[j]), k, int(idx[j]), t[j], float(lam[j]))
+                _, first, e, t_in, lam = best
+                R = np.roll(seq[first], -e, axis=0)
+                if np.dot(R[1] - R[0], t_in) < 0:                   # 顺着进来的方向绕这一圈
+                    R = np.vstack((R[:1], R[:0:-1]))
+                part, cur, before = walk(R)
+                out = [_densify(np.array([R[0] - lam * t_in, R[0]]), 1.0), part]
+                entry = LineString([R[0] - lam * t_in, R[0]])
+                todo = [k for k in range(len(seq)) if k != first]
+            else:
+                todo = list(range(len(seq)))
+            cur, before = walk_rings(seq, todo, out, cur, before)
+
+    # 出口: 顺着最后一层某一笔的方向直线出去; 在目标附近和进来的直线挨着(一个喷斑半径以内)的部分也算作经过目标
+    last_seq = all_layers[-1]
     src = int(tree.query(cur)[1])
     dist, pred = dijkstra(graph, directed=False, indices=src, return_predecessors=True)
     go, best = cur - before, None
     beside_in = entry.buffer(R0).intersection(foot.buffer(R0))
-    for k in range(len(pieces)):
-        idx, t = ends(k, leave=True)
-        q = pieces[k][idx]
+    for k in range(len(last_seq)):
+        idx, t = ends(last_seq, k, leave=True)
+        q = last_seq[k][idx]
         reach = dist[tree.query(q)[1]]
         lam = to_plate(q, t)
         link = q - cur
@@ -625,16 +657,21 @@ def route_points(P, w, L, a, R0):
     return np.column_stack((out, np.zeros(len(out))))
 
 
-def initial_trajectory(pl, S, flat, foot, theta=None, W=None):
+def initial_trajectory(pl, S, flat, foot, theta=None, W=None, layers=1):
     """
-    初始路线 + 平基板上解一次走速 -> (1 ms 轨迹 (N,3), 段数)。theta = 平行笔画的方向(弧度); None = 一圈圈沿轮廓走。
+    初始路线 + 平基板上解一次走速 -> (1 ms 轨迹 (N,3), 第一层段数)。theta = 平行笔画的方向(弧度); None = 一圈圈沿轮廓走。
+    layers: 错位叠加的层数(>= 1), 第 l 层偏移 l / layers 个间距; 全部层串成一条连续路线一起解初始走速。
     pl: 规划器(用到 track_step, plate, solve_grid, R0, a_max, v_top, Q); S: 网格和目标(cs_plan3d.Planner3D.setup);
     W: 误差的权重(求解网格), None = 都是 1。
     """
-    pieces = ring_paths(foot, pl.track_step) if theta is None else pass_lines(foot, theta, pl.track_step)
-    if not pieces:
+    layers = max(1, int(layers))
+    gen = (lambda ph: ring_paths(foot, pl.track_step, ph)) if theta is None else (
+        lambda ph: pass_lines(foot, theta, pl.track_step, ph))
+    layer_list = [gen(l / layers) for l in range(layers)]
+    if not layer_list[0]:
         raise ValueError("目标太小或太窄: 轮廓往里缩半个轨道间距就没了")
-    P = build_route(foot, pieces, theta is None, pl.plate, S["cx"], S["cy"], pl.solve_grid, pl.R0)
+    P = build_route(foot, layer_list[0], theta is None, pl.plate, S["cx"], S["cy"], pl.solve_grid, pl.R0,
+                    extra_layers=layer_list[1:])
     L = np.hypot(*np.diff(P, axis=0).T)
     r, a = _radii(P), pl.a_max * 1000.0
     mids = 0.5 * (P[:-1] + P[1:])
@@ -642,5 +679,5 @@ def initial_trajectory(pl, S, flat, foot, theta=None, W=None):
     K = route_basis(P, S["cx"], S["cy"], pl.solve_grid, flat, pl.R0)
     w = solve_speeds(K, S["T"].ravel(), L, line, w_cap=TURN_AN * a * r,
                      a_t=np.where(np.minimum(r[:-1], r[1:]) < CURVED_R, TURN_AT * a, a), a=a, v_top=pl.v_top, Q=pl.Q,
-                     track_step=pl.track_step, wt=None if W is None else W.ravel())
-    return route_points(P, w, L, a, pl.R0), len(pieces)
+                     track_step=pl.track_step / layers, wt=None if W is None else W.ravel())
+    return route_points(P, w, L, a, pl.R0), len(layer_list[0])

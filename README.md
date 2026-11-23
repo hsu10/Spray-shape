@@ -37,6 +37,7 @@ python shape_control/plan3d/cs_plan3d.py --vertical       # 喷嘴竖直(默认�
 python shape_control/plan3d/cs_plan3d.py --backend numpy  # 仿真逐点用 numpy 算(默认 auto: 有 CUDA GPU 就用 PyTorch 成批算)
 python shape_control/plan3d/cs_plan3d.py --no-edge-weight # 不加权(默认竖直墙附近的误差权重降低, 见"方法"第 3 条); 输出文件名带 _noweight
 python shape_control/plan3d/cs_plan3d.py tian_40x6x1 --start rings   # 指定起点: rings 一圈圈 / passes 平行笔画 / auto(默认, 自动选); 文件名带 _rings/_passes
+python shape_control/plan3d/cs_plan3d.py frustum_45x4 --layers 2     # 指定错位叠加层数(默认按推进前沿瞬态坡度 <= 45° 自动决定); 文件名带 _L<层数>
 python shape_control/plan3d/cs_plan3d_animate.py berlin_bear   # 动画, 选项同上
 ```
 
@@ -91,7 +92,7 @@ plan3d_io.figure(pl, {"my_dome": plan}, "plan3d_my_dome")
    整体喷多久是一起定的。控制点的二阶差分 / dt² 就是曲线在节点处的加速度，节点之间是线性插值，所以约束住控制点
    就约束住了整条曲线，转弯也在里面。
 2. **约束**：喷嘴端点的真实加速度（路径 + 喷嘴抬高 + 转喷头，喷距 30 mm 是转头的力臂）不超过 0.97 × 2 m/s²，
-   路径本身也不超过。仿真时再把抬高/转头只在超限的地方局部平滑，直到 1 ms 轨迹上喷嘴位置的二阶差分处处 ≤ 0.98 × 2 m/s²。
+   路径本身也不超过。仿真时再把抬高/转头只在超限的地方局部平滑，直到 1 ms 轨迹上喷嘴位置的二阶差分处处 ≤ 2 m/s²（不留余量，打印的 `tip accel` 一般就是 2.00；2026-11-23 起，之前是 0.98 × 2）。
    运行时打印的 `tip accel` 就是直接对输出轨迹算的。
 3. **目标**：仿真高度和目标的加权均方误差（加权最小二乘）。优化用平基板上的线性沉积模型（停留时间卷积喷斑核，FFT，梯度解析），乘上增益图、
    加上残差场，让它和上一次非线性仿真完全一致（斜面、喷头倾斜、入射角效率、沿法向生长都在仿真里）。
@@ -121,6 +122,13 @@ plan3d_io.figure(pl, {"my_dome": plan}, "plan3d_my_dome")
    平行笔画 0.126、一圈圈 0.115。所以可以用 `--start rings|passes`（`Planner3D(start=...)`）直接指定，只试那一类起点。
    但一圈圈也有自己的毛病：圈往里缩到形状中线时会起皱。Buddy Bear 浮雕（宽、内部高度有起伏）用一圈圈是 0.149，
    平行笔画是 0.134，轮廓内 6 mm 以外的误差 0.100 对 0.043。所以不能简单地"有墙就用一圈圈"。
+   **自适应多层错位**（`plan3d_motion.choose_layers`）：单遍在 2 mm 道距上硬堆超过约 2.84 mm 时，先喷出的推进前沿会在未喷一侧
+   立起超过 45° 的瞬态陡坡（按 `sim.flat` 与道距直接算出临界单层高度 $H_{\text{crit}} = \tan 45^\circ / s_{\text{front}} \approx 2.84$ mm），
+   导致后续道超过喷头最大倾角并触发 316L 入射角效率骤降，产生 2 mm 周期的锯齿波纹（4 mm 高的 `frustum_45x4` 单层瞬态坡度达 65–74°）。
+   当目标内 90% 分位高度超过 $H_{\text{crit}}$ 时，自动分为 $L = \lceil H_{90} / H_{\text{crit}} \rceil$ 层，第 $l$ 层偏移 $l / L$ 个道距并在目标内部直接衔接，
+   合成一条连续轨迹交给同一套 B 样条运动规划优化（总喷涂时间基本不变，仍严格满足端点加速度 ≤ 2 m/s²）。
+   效果（2026-11-23，GPU）：`frustum_45x4` 从单层 rmse 0.120 mm（max 1.51 mm）降到 **0.076 mm（max 0.75 mm，约 -37%）**，目标外落料降到 3%；
+   `dome_30x20x3` 保持 0.053 mm 且时间更短；较薄的形状（楔形、双峰、田字、熊）自动保持 1 层不变。也可用 `--layers N` 手动指定层数。
 5. **校正**：仿真起点，然后 3 轮"按当前模型优化 → 仿真 → 更新增益图、残差场和喷嘴的抬高/转头运动"。保留（加权）误差最小的一轮；
    某一轮变差就回到最好的一轮、模型修正取平均再试。共 4 次仿真。
 

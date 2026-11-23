@@ -23,8 +23,8 @@ from scipy.optimize import minimize
 from scipy.sparse.linalg import splu
 
 from cs_process import STEP_TIME_S
-from plan3d_deposit import GridDeposit, bspline_matrix
-from plan3d_route import footprint, initial_trajectory, pass_direction, principal_angle
+from plan3d_deposit import TILT_MAX, GridDeposit, bspline_matrix
+from plan3d_route import FOOT_LEVEL, footprint, initial_trajectory, pass_direction, principal_angle
 
 DT = 0.01               # 轨迹的 B 样条控制点间隔 s(数值设置)
 SUB = 4                 # 每个控制点间隔里取几个点算沉积(数值设置)
@@ -64,6 +64,41 @@ def edge_weights(S, dep, band):
     return np.where(near, 1.0 / (1.0 + (r / r0) ** 2), 1.0)
 
 
+def critical_layer_height(sim, track_step, slope_deg=TILT_MAX):
+    """
+    推进前沿单层临界高度 mm: 按当前喷斑轮廓(sim.flat)与道距(track_step), 相邻道逐道堆叠到单位高度时,
+    前沿尚未覆盖一侧的瞬态最大坡度 = s_front * H; 令它不超过 slope_deg(默认 45°, 喷头最大倾角/辨识范围上限)
+    得 H_crit = tan(slope_deg) / s_front。超过这个高度还单遍硬堆, 先喷的道会把后喷的道挡成 >45° 瞬态悬崖、引发锯齿。
+    """
+    g = 0.1
+    span = np.ceil(sim.R0 + 4.0)
+    ax = np.arange(-span, span + g / 2, g)
+    xx, yy = np.meshgrid(ax, ax)
+    prof = sim.flat(xx * xx + yy * yy).sum(axis=1)
+    y_grid = np.arange(-(span + 4.0 * track_step), span + 4.0 * track_step + g / 2, g)
+    kmax = int(np.ceil((span + 4.0 * track_step) / track_step)) + 2
+    front, full = np.zeros_like(y_grid), np.zeros_like(y_grid)
+    for k in range(-kmax, kmax + 1):
+        p = np.interp(y_grid - k * track_step, ax, prof, left=0.0, right=0.0)
+        full += p
+        if k <= 0:
+            front += p
+    s_front = float(np.abs(np.gradient(front / full[len(full) // 2], g)).max())
+    return float(np.tan(np.radians(slope_deg)) / max(s_front, 1e-12))
+
+
+def choose_layers(pl, S, sim):
+    """按推进前沿临界高度自动定层数: 目标内 90% 分位高度超过单层临界高度时分多层错位叠加。pl.layers 给定时照用。"""
+    if pl.layers is not None:
+        return int(pl.layers)
+    Tf = S["T_fine"]
+    m = Tf > FOOT_LEVEL * float(Tf.max())
+    if not m.any():
+        return 1
+    h90 = float(np.percentile(Tf[m], 90))
+    return max(1, int(np.ceil(h90 / critical_layer_height(sim, pl.track_step))))
+
+
 def plan_motion(pl, S, sim):
     """pl: 规划器(cs_plan3d.Planner3D); S: 网格和目标(Planner3D.setup); sim: 快速沉积模型。返回方案 dict。"""
     foot = footprint(S["T_fine"], S["fx"], S["fy"])
@@ -71,14 +106,15 @@ def plan_motion(pl, S, sim):
     dep = GridDeposit(sim, S["cx"], S["cy"])
     nref = float((T > 0.02 * T.max()).sum())
     W = edge_weights(S, dep, pl.R0) if pl.edge_weight else np.ones_like(T)
+    layers = choose_layers(pl, S, sim)
     starts = []                                                      # 起点候选(pl.start 限定只试哪一类)
     if pl.start in ("auto", "passes"):
         th_cross, th_turn = principal_angle(foot) + np.pi / 2, pass_direction(foot, pl.track_step)
-        starts.append(_start(pl, S, sim, foot, th_cross, dep, nref, W))  # 横跨长轴的笔画(放第一个: 差不多好时取它)
+        starts.append(_start(pl, S, sim, foot, th_cross, dep, nref, W, layers))  # 横跨长轴的笔画(放第一个: 差不多好时取它)
         if abs((th_turn - th_cross + np.pi / 2) % np.pi - np.pi / 2) > np.radians(1.0):
-            starts.append(_start(pl, S, sim, foot, th_turn, dep, nref, W))   # 掉头最少方向的笔画
+            starts.append(_start(pl, S, sim, foot, th_turn, dep, nref, W, layers))   # 掉头最少方向的笔画
     if pl.start in ("auto", "rings"):
-        starts.append(_start(pl, S, sim, foot, None, dep, nref, W))  # 一圈圈沿轮廓走
+        starts.append(_start(pl, S, sim, foot, None, dep, nref, W, layers))  # 一圈圈沿轮廓走
     st = min(starts, key=lambda s_: s_["model_rmse"])
     if st["model_rmse"] >= starts[0]["model_rmse"] * (1.0 - DIR_TIE):
         st = starts[0]
@@ -118,14 +154,14 @@ def plan_motion(pl, S, sim):
     vel = (Q[2:] - Q[:-2]) / (2.0 * dt)                              # 各节点的速度(B 样条的导数)
     return dict(S=S, pts=best["pts"], h=best["h"], rmse=best["rmse"], history=history, foot=foot,
                 knots=bspline_matrix(n_ctrl, np.arange(spans + 1, dtype=float)) @ Q, knot_v=np.hypot(*vel.T),
-                knot_t=np.arange(spans + 1) * dt, theta=st["theta"], pieces=st["pieces"], start=st["label"],
+                knot_t=np.arange(spans + 1) * dt, theta=st["theta"], pieces=st["pieces"], layers=layers, start=st["label"],
                 starts={s_["label"]: s_["model_rmse"] for s_ in starts}, weights=W)
 
 
-def _start(pl, S, sim, foot, theta, dep, nref, W):
+def _start(pl, S, sim, foot, theta, dep, nref, W, layers=1):
     """一个起点: 初始路线(theta = 笔画方向; None = 一圈圈) -> 拟合成 B 样条 -> 在线性模型上优化(不仿真)。"""
     T = S["T"]
-    pts0, pieces = initial_trajectory(pl, S, sim.flat, foot, theta, W)
+    pts0, pieces = initial_trajectory(pl, S, sim.flat, foot, theta, W, layers=layers)
     spans = max(4, int(round(len(pts0) * STEP_TIME_S / DT)))
     n_ctrl, dt0 = spans + 3, len(pts0) * STEP_TIME_S / spans
     fit = bspline_matrix(n_ctrl, (np.arange(len(pts0)) + 0.5) * STEP_TIME_S / dt0)
@@ -138,9 +174,11 @@ def _start(pl, S, sim, foot, theta, dep, nref, W):
     rows = (S["cy"] >= S["band"][0] - 1e-9) & (S["cy"] <= S["band"][1] + 1e-9)
     H = dep.height(samples @ Q, dt0 * np.exp(ldt) / SUB)
     Wr = W[rows]
-    label = f"{pieces} 圈沿轮廓" if theta is None else f"{pieces} 笔平行笔画({np.degrees(theta) % 180:.0f}°)"
-    return dict(theta=theta, pieces=pieces, label=label, Q=Q, ldt=ldt, n_ctrl=n_ctrl, spans=spans, dt0=dt0, samples=samples,
-                D2=D2, fixed=fixed, model_rmse=float(np.sqrt(np.sum(Wr * (H[rows] - T[rows]) ** 2) / Wr.sum())))
+    pfx = "" if layers == 1 else f"{layers} 层错位 × "
+    label = f"{pfx}{pieces} 圈沿轮廓" if theta is None else f"{pfx}{pieces} 笔平行笔画({np.degrees(theta) % 180:.0f}°)"
+    return dict(theta=theta, pieces=pieces, layers=layers, label=label, Q=Q, ldt=ldt, n_ctrl=n_ctrl, spans=spans, dt0=dt0,
+                samples=samples, D2=D2, fixed=fixed,
+                model_rmse=float(np.sqrt(np.sum(Wr * (H[rows] - T[rows]) ** 2) / Wr.sum())))
 
 
 def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W):
@@ -249,7 +287,7 @@ def simulate(pl, sim, pts, path_acc):
 def smooth_nozzle_motion(rise, axis, path_acc, standoff, a_total):
     """
     喷嘴抬高曲线和喷头方向: 涂层高度、表面法向在喷嘴下方变化太快时机械臂跟不上, 在 |路径加速度 + 抬高/转头的加速度|
-    超过 0.98 a_total 的地方(前后各 25 ms, 再往外 50 ms 内逐渐过渡)做 21 ms 滑动平均, 反复做到整条轨迹都不超;
+    超过 a_total 的地方(不留余量; 前后各 25 ms, 再往外 50 ms 内逐渐过渡)做 21 ms 滑动平均, 反复做到整条轨迹都不超;
     400 次还不行就整条平滑(路径本身不超限, 一定收敛)。方向平均后再归一化, 倾斜角不会超过原来的上限。
     path_acc: 每个 1 ms 点路径的加速度 mm/s2 (N,3)。
     """
@@ -257,7 +295,7 @@ def smooth_nozzle_motion(rise, axis, path_acc, standoff, a_total):
     A = None if axis is None else np.asarray(axis, dtype=float).copy()
     kernel = np.ones(21) / 21.0
     smooth = lambda v: np.convolve(np.pad(v, 10, mode="edge"), kernel, mode="valid")
-    lim = 0.98 * a_total * 1000.0
+    lim = 1.0 * a_total * 1000.0
     for it in range(1500):
         if len(z) < 3:
             break
