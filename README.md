@@ -25,6 +25,8 @@
 
 ## 怎么跑
 
+环境：`requirements.txt`（Python 3.14.4，Linux/WSL2，用 `python -m pip freeze > requirements.txt` 导出）。新建：`python3.14 -m venv cs && cs/bin/pip install -r shape_control/requirements.txt`。装了新包以后重新导出一次。
+
 ```bash
 cd cs_simulation
 source ../../cs/bin/activate
