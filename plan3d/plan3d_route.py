@@ -657,12 +657,12 @@ def route_points(P, w, L, a, R0):
     return np.column_stack((out, np.zeros(len(out))))
 
 
-def initial_trajectory(pl, S, flat, foot, theta=None, W=None, layers=1):
+def initial_trajectory(pl, S, flat, foot, theta=None, W=None, layers=1, v_top=None):
     """
     初始路线 + 平基板上解一次走速 -> (1 ms 轨迹 (N,3), 第一层段数)。theta = 平行笔画的方向(弧度); None = 一圈圈沿轮廓走。
     layers: 错位叠加的层数(>= 1), 第 l 层偏移 l / layers 个间距; 全部层串成一条连续路线一起解初始走速。
     pl: 规划器(用到 track_step, plate, solve_grid, R0, a_max, v_top, Q); S: 网格和目标(cs_plan3d.Planner3D.setup);
-    W: 误差的权重(求解网格), None = 都是 1。
+    W: 误差的权重(求解网格), None = 都是 1。v_top: 走速上限 mm/s, None = pl.v_top。
     """
     layers = max(1, int(layers))
     gen = (lambda ph: ring_paths(foot, pl.track_step, ph)) if theta is None else (
@@ -678,6 +678,6 @@ def initial_trajectory(pl, S, flat, foot, theta=None, W=None, layers=1):
     line = RegularGridInterpolator((S["cy"], S["cx"]), S["T"], bounds_error=False, fill_value=0.0)(mids[:, ::-1])
     K = route_basis(P, S["cx"], S["cy"], pl.solve_grid, flat, pl.R0)
     w = solve_speeds(K, S["T"].ravel(), L, line, w_cap=TURN_AN * a * r,
-                     a_t=np.where(np.minimum(r[:-1], r[1:]) < CURVED_R, TURN_AT * a, a), a=a, v_top=pl.v_top, Q=pl.Q,
+                     a_t=np.where(np.minimum(r[:-1], r[1:]) < CURVED_R, TURN_AT * a, a), a=a, v_top=pl.v_top if v_top is None else v_top, Q=pl.Q,
                      track_step=pl.track_step / layers, wt=None if W is None else W.ravel())
     return route_points(P, w, L, a, pl.R0), len(layer_list[0])

@@ -46,7 +46,7 @@ class Planner3D:
         backend    : 快速沉积模型: "auto"(默认, 有 CUDA GPU 就用 PyTorch 成批算) / "torch" / "numpy"(逐点)
         batch      : PyTorch 版一批算多少个 1 ms 点
         a_max      : 喷嘴端点加速度上限 m/s2; None = cs_process.ROBOT_ACCEL_MAX_M_S2(使用者给定)
-        v_top      : 走速上限 mm/s; None = cs_process.ROBOT_SPEED_MAX_MM_S(使用者给定)
+        v_top      : 喷头(喷嘴端点)和喷涂点的速度上限 mm/s; None = cs_process.ROBOT_SPEED_MAX_MM_S(使用者给定)
         solve_grid : 优化时评价误差的网格 mm(仿真用 Parameter_3d.ini 的网格)
         margin     : 评价误差的范围比目标外沿多出的余量 mm(另加一个喷斑半径)
         edge_weight: 加权最小二乘(默认): 目标里喷不出来的竖直墙附近误差权重降低(见 plan3d_motion.edge_weights)
@@ -113,16 +113,19 @@ class Planner3D:
         return plan
 
     def metrics(self, plan):
-        """统计, 都直接从 1 ms 轨迹算: 误差、走速、加速度(路径和喷嘴端点)、喷嘴抬高和倾斜、体积、落在目标外的比例。"""
+        """统计, 都直接从 1 ms 轨迹算: 误差、走速、喷头速度、加速度(路径和喷嘴端点)、喷嘴抬高和倾斜、体积、落在目标外的比例。"""
         S, pts = plan["S"], plan["pts"]
         T, h = S["T"], plan["h"][::S["k"], ::S["k"]]
         v = np.hypot(*np.diff(pts[:, :2], axis=0).T) / STEP_TIME_S
         acc = lambda X: np.linalg.norm(np.diff(X, 2, axis=0), axis=1) / STEP_TIME_S ** 2 / 1000.0   # m/s2
-        a_path, a_tip = acc(pts[:, :2]), acc(robot_trajectory(self, pts)[:3].T)
+        tip = robot_trajectory(self, pts)[:3].T
+        a_path, a_tip = acc(pts[:, :2]), acc(tip)
+        v_tip = np.linalg.norm(np.diff(tip, axis=0), axis=1) / STEP_TIME_S
         A = pts[:, 4:7] if pts.shape[1] >= 7 else None
         slow, off, cell = v < 5.0, S["T_fine"] <= 0.02 * S["T_fine"].max(), self.grid ** 2
         return dict(max_err=float(np.abs(h - T).max()), height=float(T.max()), spray_time=float(len(pts) * STEP_TIME_S),
                     v_used=(float(v.min()), float(v.max())), v_median=float(np.median(v)), stops=int(np.sum(slow[1:] & ~slow[:-1])),
+                    tip_speed_max=float(v_tip.max()),
                     off_window=float(np.mean((v < self.v_min) | (v > self.v_max))),
                     accel_max=float(a_path.max()), tip_accel_max=float(a_tip.max()), tip_accel_p99=float(np.percentile(a_tip, 99)),
                     extra_accel_max=float(acc(extra_motion(self.standoff, pts[:, 3], A)).max()), z_rise_max=float(pts[:, 3].max()),
@@ -194,7 +197,8 @@ def print_settings(pl):
           f"k_2={p.modell_k_2:g}, a={p.modell_a:g}, 送粉率={p.rpm_n * 60:g}/min, volumen={p.volumen:g}")
     print(f"基板 x {pl.plate[0]:g}-{pl.plate[1]:g}, y {pl.plate[2]:g}-{pl.plate[3]:g} mm, 喷距 {pl.standoff:g} mm, 仿真网格 {pl.grid:g} mm; "
           f"喷斑半径 {pl.R0:.2f} mm, 沉积体积流量 {pl.Q:.1f} mm3/s")
-    print(f"机械臂(使用者给定): 喷嘴端点加速度 <= {pl.a_total:g} m/s2, 走速 <= {pl.v_top:g} mm/s; 初始路线笔画间距 {pl.track_step:g} mm; "
+    print(f"机械臂(使用者给定): 喷嘴端点加速度 <= {pl.a_total:g} m/s2, 喷头和喷涂点速度 <= {pl.v_top:g} mm/s; "
+          f"初始路线笔画间距 {pl.track_step:g} mm; "
           + (f"喷头跟随涂层表面法向(最大倾斜 {TILT_MAX:g}°)" if pl.tilt else "喷嘴竖直") + ", 喷嘴随涂层抬高、保持喷距")
     print(f"入射角效率(粉末 {pl.material}, 各喷射角单独辨识的参数; 最后一点外推到 0): "
           + ", ".join(f"{g:g}° {v:.2f}" for g, v in zip(*pl.angle_table)))
@@ -217,7 +221,7 @@ def main():
     targets, fig_name = targets_from_args(pl, args)
     tag = output_tag(args)
     plans = {}
-    print(f"{'target':<20}{'rmse':>7}{'max err':>9}{'height':>8}{'time s':>8}{'v mm/s':>10}{'tip accel':>11}"
+    print(f"{'target':<20}{'rmse':>7}{'max err':>9}{'height':>8}{'time s':>8}{'v mm/s':>10}{'tip v':>7}{'tip accel':>11}"
           f"{'volume sim/target':>19}{'off target':>12}{'plan s':>8}")
     for name, fn in targets.items():
         t0 = time.time()
@@ -225,10 +229,15 @@ def main():
         plans[name] = plan
         save(pl, name + tag, plan)
         print(f"{name:<20}{plan['rmse']:>7.3f}{plan['max_err']:>9.2f}{plan['height']:>8.2f}{plan['spray_time']:>8.1f}"
-              f"{plan['v_used'][0]:>5.0f}-{plan['v_used'][1]:<4.0f}{plan['tip_accel_max']:>11.2f}"
+              f"{plan['v_used'][0]:>5.0f}-{plan['v_used'][1]:<4.0f}{plan['tip_speed_max']:>7.0f}{plan['tip_accel_max']:>11.2f}"
               f"{plan['volume_sim']:>11.0f}/{plan['volume_target']:.0f}{plan['outside'] * 100:>11.0f}%{time.time() - t0:>8.1f}", flush=True)
-    print("  (time s = 喷嘴在基板上的时间; tip accel = 喷嘴端点的实际最大加速度 m/s2, 上限 "
-          f"{pl.a_total:g}; off target = 落在基板上的材料里, 落到目标范围之外的比例)\n")
+    print("  (time s = 喷嘴在基板上的时间; v mm/s = 喷涂点走速范围; tip v = 喷头(喷嘴端点)的最高速度 mm/s, 上限 "
+          f"{pl.v_top:g}; tip accel = 喷嘴端点的实际最大加速度 m/s2, 上限 {pl.a_total:g}; "
+          "off target = 落在基板上的材料里, 落到目标范围之外的比例)\n")
+    for name, plan in plans.items():
+        if max(plan["tip_speed_max"], plan["v_used"][1]) > pl.v_top + 0.5:
+            print(f"  注意: {name} 的速度超过上限 {pl.v_top:g} mm/s(喷头 {plan['tip_speed_max']:.0f}, "
+                  f"喷涂点 {plan['v_used'][1]:.0f})")
     for name, plan in plans.items():
         cand = ", ".join(f"{key} 模型误差 {v:.3f}" for key, v in plan["starts"].items())
         print(f"  {name:<20}起点 = {plan['start']}(候选: {cand}); "

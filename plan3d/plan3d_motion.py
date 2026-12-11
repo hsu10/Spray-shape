@@ -5,6 +5,9 @@
 沿途的快慢和总共喷多久一起优化。控制点的二阶差分 / dt^2 就是曲线在节点处的加速度, 节点之间是线性插值, 所以约束住
 控制点就约束住了整条曲线(转弯也在里面)。约束的是喷嘴端点的真实加速度:
     |路径加速度 + 喷嘴抬高和转喷头带来的加速度| <= MARGIN * a_total,  |路径加速度| <= MARGIN * a_total
+速度同理: B 样条的速度是以控制点一阶差分 / dt 为控制点的二次 B 样条, 落在这些控制点的凸包里, 所以约束
+    |控制点一阶差分 + 喷嘴抬高和转喷头带来的位移| <= MARGIN * v_top * dt,  |控制点一阶差分| <= MARGIN * v_top * dt
+就约束住了整条曲线上喷头(喷嘴端点)和喷涂点的速度。
 目标是沉积高度和目标高度的均方误差。优化时用平基板上的线性模型(GridDeposit), 乘上增益图、加上残差场, 让它和上一次
 仿真完全一致(斜面、喷头倾斜、入射角效率、沿法向生长都在仿真里)。求解: 增广拉格朗日 + L-BFGS-B。
 
@@ -29,7 +32,7 @@ from plan3d_route import FOOT_LEVEL, footprint, initial_trajectory, pass_directi
 DT = 0.01               # 轨迹的 B 样条控制点间隔 s(数值设置)
 SUB = 4                 # 每个控制点间隔里取几个点算沉积(数值设置)
 ROUNDS = 3              # "优化 -> 仿真 -> 更新模型" 做几轮
-MARGIN = 0.97           # 优化时加速度按上限的这个倍数约束, 留一点余量
+MARGIN = 0.97           # 优化时加速度和速度按上限的这个倍数约束, 留一点余量
 DIR_TIE = 0.05          # 起点的线性模型误差和横跨长轴的相差不到这个比例时取横跨长轴的(由 6 个测试形状的结果定)
 ITERS = 3000            # 增广拉格朗日每一步里 L-BFGS-B 最多迭代几次(一般几百次就收敛)
 LAM = 1e-6              # 加速度平方的权重, 只为数值稳定(很小)
@@ -122,34 +125,37 @@ def plan_motion(pl, S, sim):
     samples, D2, fixed = st["samples"], st["D2"], st["fixed"]
 
     def model_from(h, z, A, Qr, ldt_r):
-        """让线性模型和这次仿真一致: 增益图 eta、残差场 delta、喷嘴抬高/转头在各节点的二阶差分 dE。"""
+        """让线性模型和这次仿真一致: 增益图 eta、残差场 delta、喷嘴抬高/转头在各节点的二阶差分 dE 和一阶差分 dE1。"""
         dt = dt0 * np.exp(ldt_r)
         H = dep.height(samples @ Qr, dt / SUB)
         eta = gain_map(h[::k, ::k], H)
         E = extra_motion(pl.standoff, z, A)
         tk = (np.arange(-1, spans + 2) * dt) / STEP_TIME_S - 0.5    # 节点时刻(前后各多一个)对应的 1 ms 序号
         Ek = np.column_stack([np.interp(tk, np.arange(len(E)), E[:, i]) for i in range(3)])
-        return dict(eta=eta, delta=h[::k, ::k] - eta * H, dE=Ek[:-2] - 2.0 * Ek[1:-1] + Ek[2:])
+        return dict(eta=eta, delta=h[::k, ::k] - eta * H, dE=Ek[:-2] - 2.0 * Ek[1:-1] + Ek[2:], dE1=np.diff(Ek, axis=0))
 
     def run(Qr, ldt_r):
         pts = motion_points(Qr, n_ctrl, dt0 * np.exp(ldt_r))
         acc = np.zeros((len(pts), 3))
         acc[1:-1, :2] = np.diff(pts[:, :2], 2, axis=0) / STEP_TIME_S ** 2
-        h, z, A = simulate(pl, sim, pts, acc)
+        vel = np.zeros((len(pts) - 1, 3))
+        vel[:, :2] = np.diff(pts[:, :2], axis=0) / STEP_TIME_S
+        h, z, A = simulate(pl, sim, pts, acc, vel)
         return dict(rmse=band_rmse(S, h), score=band_rmse(S, h, W), pts=with_motion(pts, z, A), h=h, Q=Qr, ldt=ldt_r,
                     model=model_from(h, z, A, Qr, ldt_r))
 
     best = run(Q, ldt)
     cur, history = best["model"], [best["rmse"]]
     for _ in range(ROUNDS):
-        Q, ldt = _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, cur["eta"], T - cur["delta"], cur["dE"], nref, W)
+        Q, ldt = _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, cur["eta"], T - cur["delta"], cur["dE"], nref, W,
+                           dE1=cur["dE1"])
         res = run(Q, ldt)
         history.append(res["rmse"])
         if res["score"] < best["score"]:                             # 按优化的目标(加权误差)比
             best, cur = res, res["model"]
         else:                                                        # 变差了: 回到最好的一轮, 模型修正取平均
             Q, ldt = best["Q"], best["ldt"]
-            cur = {key: 0.5 * (best["model"][key] + res["model"][key]) for key in ("eta", "delta", "dE")}
+            cur = {key: 0.5 * (best["model"][key] + res["model"][key]) for key in ("eta", "delta", "dE", "dE1")}
     Q, dt = best["Q"], dt0 * np.exp(best["ldt"])
     vel = (Q[2:] - Q[:-2]) / (2.0 * dt)                              # 各节点的速度(B 样条的导数)
     return dict(S=S, pts=best["pts"], h=best["h"], rmse=best["rmse"], history=history, foot=foot,
@@ -161,7 +167,7 @@ def plan_motion(pl, S, sim):
 def _start(pl, S, sim, foot, theta, dep, nref, W, layers=1):
     """一个起点: 初始路线(theta = 笔画方向; None = 一圈圈) -> 拟合成 B 样条 -> 在线性模型上优化(不仿真)。"""
     T = S["T"]
-    pts0, pieces = initial_trajectory(pl, S, sim.flat, foot, theta, W, layers=layers)
+    pts0, pieces = initial_trajectory(pl, S, sim.flat, foot, theta, W, layers=layers, v_top=MARGIN * pl.v_top)
     spans = max(4, int(round(len(pts0) * STEP_TIME_S / DT)))
     n_ctrl, dt0 = spans + 3, len(pts0) * STEP_TIME_S / spans
     fit = bspline_matrix(n_ctrl, (np.arange(len(pts0)) + 0.5) * STEP_TIME_S / dt0)
@@ -181,11 +187,15 @@ def _start(pl, S, sim, foot, theta, dep, nref, W, layers=1):
                 model_rmse=float(np.sqrt(np.sum(Wr * (H[rows] - T[rows]) ** 2) / Wr.sum())))
 
 
-def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W):
+def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W, dE1=None):
     """
     min 0.5 sum W (eta * 线性沉积(Q, dt) - target)^2 / nref(W: 加权最小二乘的权重, 见 edge_weights),
-    每个节点两条约束(c = MARGIN * a_total * dt^2):
+    每个节点两条加速度约束(c = MARGIN * a_total * dt^2):
     |[D2 Q, 0] + dE| <= c(喷嘴端点 = 路径 + 抬高/转头)和 |D2 Q| <= c(路径本身; 之后再把抬高/转头平滑掉, 端点也不会超)。
+    每段两条速度约束(cv = MARGIN * v_top * dt): |[D1 Q, 0] + dE1| <= cv(喷嘴端点)和 |D1 Q| <= cv(路径本身)。
+    D1 Q / dt 是速度曲线(二次 B 样条)的控制点, 曲线落在它们的凸包里, 所以节点之间的速度也约束住了。
+    首末两个控制点固定, 但它们之间那段的速度随时间尺度变, 所以也在约束里(初始路线按同样的余量定速度, 一开始就满足)。
+    dE1: 喷嘴抬高/转头在相邻控制点之间的位移 (n_ctrl - 1, 3); None = 0。
     控制点在基板外扩一个喷斑半径的范围内, 时间尺度每轮最多变 1.5 倍。返回 (Q, log 时间尺度)。
     时间尺度变量放大 ts 倍再交给优化器: 它的梯度是所有点的和, 不放大的话比单个控制点大几千倍, L-BFGS 收敛极慢。
     """
@@ -195,8 +205,11 @@ def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W
     ts = float(np.sqrt(2 * free.sum()))
     bounds = ([(x0p - pad, x1p + pad), (y0p - pad, y1p + pad)] * int(free.sum())
               + [(ts * (ldt - np.log(1.5)), ts * (ldt + np.log(1.5)))])
-    amax = MARGIN * pl.a_total * 1000.0
+    amax, vmax = MARGIN * pl.a_total * 1000.0, MARGIN * pl.v_top
     size, nk = dep.nx * dep.ny, D2.shape[0]
+    D1 = sparse.diags([-1.0, 1.0], [0, 1], shape=(len(Q) - 1, len(Q))).tocsr()
+    nv = D1.shape[0]
+    dE1 = np.zeros((nv, 3)) if dE1 is None else dE1
 
     def unpack(x):
         Qn = Q.copy()
@@ -209,7 +222,13 @@ def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W
         A3 = np.vstack((np.column_stack((A2, np.zeros(nk))) + dE, np.column_stack((A2, np.zeros(nk)))))
         return A3, np.sum(A3 * A3, axis=1) / (amax * dt * dt) ** 2
 
-    def make(mu, rho):
+    def speed(Qn, dt):
+        """速度约束, 两组叠在一起: 前 nv 行是喷嘴端点(路径 + dE1), 后 nv 行是路径本身。"""
+        V2 = D1 @ Qn
+        V3 = np.vstack((np.column_stack((V2, np.zeros(nv))) + dE1, np.column_stack((V2, np.zeros(nv)))))
+        return V3, np.sum(V3 * V3, axis=1) / (vmax * dt) ** 2
+
+    def make(mu, muv, rho):
         def fun(x):
             Qn, dt = unpack(x)
             wgt = dt / SUB
@@ -227,16 +246,24 @@ def _optimize(pl, dep, samples, D2, Q, ldt, dt0, fixed, eta, target, dE, nref, W
             gA = c[:, None] * A3[:, :2]
             gQ = gQ + D2.T @ (gA[:nk] + gA[nk:])
             g_dt += np.sum((rho * z + 0.5 * LAM / len(a2)) * (-4.0 * a2))
+            V3, v2 = speed(Qn, dt)                                   # v2 ∝ dt^-2: 对 log dt 的导数是 -2 v2
+            zv = np.maximum(0.0, v2 - 1.0 + muv / rho)
+            F += 0.5 * rho * np.sum(zv * zv)
+            gV = (2.0 * rho * zv / (vmax * dt) ** 2)[:, None] * V3[:, :2]
+            gQ = gQ + D1.T @ (gV[:nv] + gV[nv:])
+            g_dt += np.sum(rho * zv * (-2.0 * v2))
             return F, np.r_[gQ[free].ravel(), g_dt / ts]
         return fun
 
-    mu, rho, x = np.zeros(2 * nk), 10.0, np.r_[Q[free].ravel(), ldt * ts]
+    mu, muv, rho, x = np.zeros(2 * nk), np.zeros(2 * nv), 10.0, np.r_[Q[free].ravel(), ldt * ts]
     for _ in range(10):
-        x = minimize(make(mu, rho), x, jac=True, method="L-BFGS-B", bounds=bounds, options=dict(maxiter=ITERS, maxcor=20)).x
+        x = minimize(make(mu, muv, rho), x, jac=True, method="L-BFGS-B", bounds=bounds,
+                     options=dict(maxiter=ITERS, maxcor=20)).x
         Qn, dt = unpack(x)
-        a2 = accel(Qn, dt)[1]
+        a2, v2 = accel(Qn, dt)[1], speed(Qn, dt)[1]
         mu = np.maximum(0.0, mu + rho * (a2 - 1.0))
-        if np.sqrt(a2.max()) - 1.0 < 2e-3:
+        muv = np.maximum(0.0, muv + rho * (v2 - 1.0))
+        if max(np.sqrt(a2.max()), np.sqrt(v2.max())) - 1.0 < 2e-3:
             break
         rho *= 4.0
     return Qn, float(x[-1] / ts)
@@ -271,25 +298,29 @@ def with_motion(pts, z, A):
     return np.column_stack((pts[:, :3], z)) if A is None else np.column_stack((pts[:, :3], z, A))
 
 
-def simulate(pl, sim, pts, path_acc):
+def simulate(pl, sim, pts, path_acc, path_vel=None):
     """
     用快速模型执行一条 1 ms 轨迹, 返回 (高度图, 每个点喷嘴的抬高量 mm, 喷流方向或 None)。
-    先让喷嘴跟着涂层走一遍得到抬高曲线和喷头方向, 平滑到喷嘴端点加速度不超限(smooth_nozzle_motion), 再按平滑后的执行。
+    先让喷嘴跟着涂层走一遍得到抬高曲线和喷头方向, 平滑到喷嘴端点加速度和速度不超限(smooth_nozzle_motion),
+    再按平滑后的执行。path_vel: 相邻 1 ms 点之间路径的速度 mm/s (N-1,3); None = 不查速度。
     """
     sim.reset()
     sim.run(pts[:, :2])
-    z, A = smooth_nozzle_motion(sim.rise, sim.axis if pl.tilt else None, path_acc, pl.standoff, pl.a_total)
+    z, A = smooth_nozzle_motion(sim.rise, sim.axis if pl.tilt else None, path_acc, pl.standoff, pl.a_total,
+                                path_vel, pl.v_top)
     sim.reset()
     sim.run(pts[:, :2], rise=z, axis=A)
     return sim.h.copy(), z, A
 
 
-def smooth_nozzle_motion(rise, axis, path_acc, standoff, a_total):
+def smooth_nozzle_motion(rise, axis, path_acc, standoff, a_total, path_vel=None, v_top=None):
     """
     喷嘴抬高曲线和喷头方向: 涂层高度、表面法向在喷嘴下方变化太快时机械臂跟不上, 在 |路径加速度 + 抬高/转头的加速度|
     超过 a_total 的地方(不留余量; 前后各 25 ms, 再往外 50 ms 内逐渐过渡)做 21 ms 滑动平均, 反复做到整条轨迹都不超;
     400 次还不行就整条平滑(路径本身不超限, 一定收敛)。方向平均后再归一化, 倾斜角不会超过原来的上限。
-    path_acc: 每个 1 ms 点路径的加速度 mm/s2 (N,3)。
+    给了 path_vel 时, 喷嘴端点速度 |路径速度 + 抬高/转头的速度| 超过 v_top 的地方也一样平滑(路径本身留了 MARGIN 的余量;
+    平滑后是否真的不超, 由 cs_plan3d 的统计核对)。
+    path_acc: 每个 1 ms 点路径的加速度 mm/s2 (N,3); path_vel: 相邻点之间路径的速度 mm/s (N-1,3)。
     """
     z = np.asarray(rise, dtype=float).copy()
     A = None if axis is None else np.asarray(axis, dtype=float).copy()
@@ -299,13 +330,18 @@ def smooth_nozzle_motion(rise, axis, path_acc, standoff, a_total):
     for it in range(1500):
         if len(z) < 3:
             break
-        acc = np.diff(extra_motion(standoff, z, A), 2, axis=0) / STEP_TIME_S ** 2
-        bad = np.linalg.norm(acc + path_acc[1:-1], axis=1) > lim
+        E = extra_motion(standoff, z, A)
+        bad = np.zeros(len(z), dtype=bool)
+        bad[1:-1] = np.linalg.norm(np.diff(E, 2, axis=0) / STEP_TIME_S ** 2 + path_acc[1:-1], axis=1) > lim
+        if path_vel is not None:
+            fast = np.linalg.norm(np.diff(E, axis=0) / STEP_TIME_S + path_vel, axis=1) > v_top
+            bad[:-1] |= fast
+            bad[1:] |= fast
         if not bad.any():
             break
         w = np.ones(len(z))
         if it < 400:
-            hard = (np.convolve(np.pad(bad, 1).astype(float), np.ones(51), mode="same") > 0).astype(float)
+            hard = (np.convolve(bad.astype(float), np.ones(51), mode="same") > 0).astype(float)
             w = np.clip(np.convolve(hard, np.ones(101) / 51.0, mode="same"), 0.0, 1.0)
         z = z + w * (smooth(z) - z)
         if A is not None:

@@ -17,7 +17,8 @@
                  三维用 Parameter_3d.ini 里 [Particle] 的粉末材料(powder_material_3d)。
   机械臂加速度   ROBOT_ACCEL_MAX_M_S2: 喷嘴沿轨道的加速度上限。项目的参数文件和实验记录里都没有这个量,
                  数值是使用者 2026-11-16 给定的 2 m/s2。
-  机械臂走速     ROBOT_SPEED_MAX_MM_S: 喷嘴走速上限, 没有下限。使用者 2026-11-17 给定的 1500 mm/s;
+  机械臂走速     ROBOT_SPEED_MAX_MM_S: 喷头(喷嘴端点)和喷涂点的速度上限, 没有下限。使用者 2026-12-11 定的
+                 "喷头的速度先限制 500 以内"(暂定; 之前 2026-11-17 给的是 1500 mm/s)。
                  实验只做过 250-500 mm/s, 沉积模型只在这个范围里核对过。
   三维轨道间距   TRACK_STEP_MM: 三维连续路径默认的轨道间距。使用者 2026-11-17 定的 2 mm(间距大, 掉头少);
                  实验只做过 0.5-1.5 mm。二维规划器和三维的 passes / gated 走法仍用实验步距的中位数。
@@ -37,7 +38,7 @@ import read_parameters
 
 STEP_TIME_S = 1e-3
 ROBOT_ACCEL_MAX_M_S2 = 2.0
-ROBOT_SPEED_MAX_MM_S = 1500.0
+ROBOT_SPEED_MAX_MM_S = 500.0
 TRACK_STEP_MM = 2.0
 
 IDENT_DIR = _os.path.join(_os.path.dirname(ROOT), "parameter_identification_All_AP")
