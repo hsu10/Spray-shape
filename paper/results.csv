@@ -1,0 +1,12 @@
+case,shape,H_mm,layers,start,rmse,rmse_range,max_err,spray_time,v_median,tip_v,tip_a,tilt,vol,outside,off_window,base_rmse,base_a,runs,plan_s
+dome_30x20x3,Dome 30×20×3,3,2,2 staggered layers × contour rings (5 rings),0.049,0.048–0.050,0.48,13.9,22,378,2.00,31,1.05,5%,98%,0.104,2.73,3,53
+wedge_30x16x2.5,Wedge 30×16×2.5,2.5,1,parallel passes 90° (14 strokes),0.035,0.034–0.036,0.37,7.5,22,381,2.00,31,1.07,6%,97%,0.071,3.09,3,36
+two_bumps,Two bumps,2.5,1,parallel passes 115° (15 strokes),0.031,0.029–0.033,0.32,5.6,35,397,2.00,29,1.07,7%,96%,0.047,3.24,3,27
+tian_40x6x1,Grid 40×6×1,1,1,contour rings (11 rings),0.112,0.112–0.112,0.80,17.3,31,325,2.00,14,1.12,15%,99%,0.119,3.41,3,50
+frustum_45x4,"Frustum 45°, h 4",4,2,2 staggered layers × contour rings (3 rings),0.079,0.076–0.080,0.84,18.1,17,312,2.00,45,1.01,3%,99%,0.212,3.05,3,175
+berlin_bear,Bear relief,2,1,contour rings (7 rings),0.040,0.039–0.040,0.34,39.4,17,228,2.00,27,1.01,2%,100%,0.108,2.84,3,208
+tian_40x6x1_rings,Grid 40×6×1,1,1,contour rings (11 rings),0.112,0.112–0.112,0.81,17.3,31,325,2.00,13,1.12,15%,99%,0.119,3.41,3,33
+tian_40x6x1_passes,Grid 40×6×1,1,1,parallel passes 0° (42 strokes),0.118,0.117–0.119,0.82,16.7,32,328,2.00,14,1.08,15%,99%,0.128,2.31,3,43
+tian_40x6x1_noweight,Grid 40×6×1,1,1,parallel passes 0° (42 strokes),0.111,0.111–0.112,0.69,17.7,30,315,2.00,14,1.14,15%,99%,0.124,2.38,3,71
+frustum_45x4_L1,"Frustum 45°, h 4",4,1,parallel passes 90° (19 strokes),0.122,0.117–0.131,1.77,20.1,7,322,2.00,45,0.98,5%,99%,0.265,2.32,3,127
+dome_30x20x3_vertical,Dome 30×20×3,3,2,2 staggered layers × contour rings (5 rings),0.060,0.060–0.061,0.77,15.2,21,346,1.99,0,1.04,6%,99%,0.136,2.74,3,38

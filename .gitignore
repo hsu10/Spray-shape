@@ -10,3 +10,6 @@ outputs/*.npy
 outputs/*.npz
 outputs/*.csv
 # models/*.zip
+
+# 论文算例的原始数据(可由 paper/run_plans.py 重新生成)
+paper/data/*.npz

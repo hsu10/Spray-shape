@@ -1,0 +1,35 @@
+model_validation: v 250: peak 0.098 w50 3.00 area 0.314, v 375: peak 0.066 w50 3.00 area 0.211, v 500: peak 0.049 w50 3.00 area 0.158
+dome_30x20x3               rmse 0.0502  max 0.486  time 13.9 s  tip v 378  tip a 2.00  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1043 tip a 2.73  | 45 s
+dome_30x20x3_r2            rmse 0.0498  max 0.480  time 13.9 s  tip v 378  tip a 1.99  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1043 tip a 2.73  | 45 s
+dome_30x20x3_r3            rmse 0.0484  max 0.461  time 13.9 s  tip v 372  tip a 1.99  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1043 tip a 2.73  | 70 s
+wedge_30x16x2.5            rmse 0.0341  max 0.316  time 7.6 s  tip v 368  tip a 2.00  layers 1  start 14 笔平行笔画(90°)  | baseline rmse 0.0709 tip a 3.09  | 43 s
+wedge_30x16x2.5_r2         rmse 0.0342  max 0.373  time 7.5 s  tip v 377  tip a 2.00  layers 1  start 14 笔平行笔画(90°)  | baseline rmse 0.0709 tip a 3.09  | 35 s
+wedge_30x16x2.5_r3         rmse 0.0364  max 0.424  time 7.4 s  tip v 381  tip a 2.00  layers 1  start 14 笔平行笔画(90°)  | baseline rmse 0.0709 tip a 3.09  | 30 s
+two_bumps                  rmse 0.0327  max 0.330  time 5.6 s  tip v 395  tip a 2.00  layers 1  start 15 笔平行笔画(115°)  | baseline rmse 0.0473 tip a 3.24  | 22 s
+two_bumps_r2               rmse 0.0286  max 0.292  time 5.6 s  tip v 395  tip a 2.00  layers 1  start 15 笔平行笔画(115°)  | baseline rmse 0.0473 tip a 3.24  | 36 s
+two_bumps_r3               rmse 0.0323  max 0.335  time 5.6 s  tip v 397  tip a 2.00  layers 1  start 15 笔平行笔画(115°)  | baseline rmse 0.0473 tip a 3.24  | 24 s
+tian_40x6x1                rmse 0.1119  max 0.802  time 17.2 s  tip v 325  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 47 s
+tian_40x6x1_r2             rmse 0.1119  max 0.801  time 17.2 s  tip v 325  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 54 s
+tian_40x6x1_r3             rmse 0.1120  max 0.807  time 17.4 s  tip v 321  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 48 s
+frustum_45x4               rmse 0.0802  max 0.792  time 18.1 s  tip v 312  tip a 2.00  layers 2  start 2 层错位 × 3 圈沿轮廓  | baseline rmse 0.2121 tip a 3.05  | 206 s
+frustum_45x4_r2            rmse 0.0758  max 0.800  time 18.0 s  tip v 310  tip a 2.00  layers 2  start 2 层错位 × 3 圈沿轮廓  | baseline rmse 0.2121 tip a 3.05  | 133 s
+frustum_45x4_r3            rmse 0.0798  max 0.933  time 18.1 s  tip v 312  tip a 2.00  layers 2  start 2 层错位 × 3 圈沿轮廓  | baseline rmse 0.2121 tip a 3.05  | 186 s
+berlin_bear                rmse 0.0395  max 0.377  time 40.2 s  tip v 220  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1082 tip a 2.84  | 182 s
+berlin_bear_r2             rmse 0.0403  max 0.319  time 39.0 s  tip v 228  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1082 tip a 2.84  | 234 s
+berlin_bear_r3             rmse 0.0399  max 0.315  time 38.9 s  tip v 228  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1082 tip a 2.84  | 208 s
+tian_40x6x1_noweight       rmse 0.1122  max 0.708  time 17.4 s  tip v 315  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1243 tip a 2.38  | 47 s
+tian_40x6x1_noweight_r2    rmse 0.1110  max 0.690  time 17.6 s  tip v 310  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1243 tip a 2.38  | 64 s
+tian_40x6x1_noweight_r3    rmse 0.1106  max 0.685  time 17.9 s  tip v 303  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1243 tip a 2.38  | 101 s
+tian_40x6x1_rings          rmse 0.1121  max 0.810  time 17.3 s  tip v 322  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 32 s
+tian_40x6x1_rings_r2       rmse 0.1118  max 0.801  time 17.3 s  tip v 325  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 34 s
+tian_40x6x1_rings_r3       rmse 0.1120  max 0.807  time 17.4 s  tip v 321  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1192 tip a 3.41  | 33 s
+tian_40x6x1_passes         rmse 0.1186  max 0.817  time 16.6 s  tip v 328  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1275 tip a 2.31  | 38 s
+tian_40x6x1_passes_r2      rmse 0.1181  max 0.819  time 16.7 s  tip v 325  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1275 tip a 2.31  | 39 s
+tian_40x6x1_passes_r3      rmse 0.1167  max 0.817  time 16.9 s  tip v 321  tip a 2.00  layers 1  start 42 笔平行笔画(0°)  | baseline rmse 0.1275 tip a 2.31  | 51 s
+frustum_45x4_L1            rmse 0.1182  max 1.618  time 20.6 s  tip v 302  tip a 2.00  layers 1  start 19 笔平行笔画(90°)  | baseline rmse 0.2652 tip a 2.32  | 151 s
+frustum_45x4_L1_r2         rmse 0.1309  max 1.619  time 19.2 s  tip v 322  tip a 2.00  layers 1  start 19 笔平行笔画(90°)  | baseline rmse 0.2652 tip a 2.32  | 129 s
+frustum_45x4_L1_r3         rmse 0.1170  max 2.068  time 20.6 s  tip v 303  tip a 2.00  layers 1  start 19 笔平行笔画(90°)  | baseline rmse 0.2652 tip a 2.32  | 102 s
+dome_30x20x3_vertical      rmse 0.0597  max 0.683  time 15.2 s  tip v 345  tip a 1.99  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1356 tip a 2.74  | 33 s
+dome_30x20x3_vertical_r2   rmse 0.0604  max 0.714  time 15.2 s  tip v 345  tip a 1.99  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1356 tip a 2.74  | 39 s
+dome_30x20x3_vertical_r3   rmse 0.0607  max 0.926  time 15.2 s  tip v 346  tip a 1.98  layers 2  start 2 层错位 × 5 圈沿轮廓  | baseline rmse 0.1356 tip a 2.74  | 42 s
+exit 0

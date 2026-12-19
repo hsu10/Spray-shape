@@ -1,0 +1,20 @@
+start 21:55 dome_30x20x3_f5_s1.5 wedge_30x16x2.5_f5_s1.5 two_bumps_f5_s1.5 tian_40x6x1_f5_s1.5 frustum_45x4_f5_s1.5 berlin_bear_f5_s1.5 
+dome_30x20x3_f5_s1.5       rmse 0.0769  max 1.341  time 12.9 s  tip v 323  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1453 tip a 2.23  | 44 s
+dome_30x20x3_f5_s1.5_r2    rmse 0.0756  max 0.910  time 12.8 s  tip v 334  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1453 tip a 2.23  | 50 s
+dome_30x20x3_f5_s1.5_r3    rmse 0.0726  max 0.927  time 12.7 s  tip v 338  tip a 2.00  layers 1  start 7 圈沿轮廓  | baseline rmse 0.1453 tip a 2.23  | 67 s
+wedge_30x16x2.5_f5_s1.5    rmse 0.0575  max 0.454  time 6.3 s  tip v 351  tip a 2.00  layers 1  start 6 圈沿轮廓  | baseline rmse 0.0919 tip a 4.80  | 119 s
+wedge_30x16x2.5_f5_s1.5_r2 rmse 0.0542  max 0.406  time 6.3 s  tip v 355  tip a 2.00  layers 1  start 6 圈沿轮廓  | baseline rmse 0.0919 tip a 4.80  | 123 s
+wedge_30x16x2.5_f5_s1.5_r3 rmse 0.0509  max 0.408  time 6.3 s  tip v 354  tip a 2.00  layers 1  start 6 圈沿轮廓  | baseline rmse 0.0919 tip a 4.80  | 153 s
+two_bumps_f5_s1.5          rmse 0.0559  max 0.506  time 4.5 s  tip v 396  tip a 2.00  layers 1  start 8 圈沿轮廓  | baseline rmse 0.0711 tip a 2.87  | 80 s
+two_bumps_f5_s1.5_r2       rmse 0.0503  max 0.437  time 4.5 s  tip v 397  tip a 2.00  layers 1  start 8 圈沿轮廓  | baseline rmse 0.0711 tip a 2.87  | 86 s
+two_bumps_f5_s1.5_r3       rmse 0.0455  max 0.375  time 4.3 s  tip v 409  tip a 2.00  layers 1  start 8 圈沿轮廓  | baseline rmse 0.0711 tip a 2.87  | 101 s
+tian_40x6x1_f5_s1.5        rmse 0.1184  max 1.041  time 14.0 s  tip v 338  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1268 tip a 11.52  | 35 s
+tian_40x6x1_f5_s1.5_r2     rmse 0.1182  max 1.032  time 14.0 s  tip v 338  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1268 tip a 11.52  | 36 s
+tian_40x6x1_f5_s1.5_r3     rmse 0.1229  max 1.128  time 13.5 s  tip v 352  tip a 2.00  layers 1  start 11 圈沿轮廓  | baseline rmse 0.1268 tip a 11.52  | 32 s
+frustum_45x4_f5_s1.5       rmse 0.1159  max 1.362  time 14.2 s  tip v 305  tip a 2.00  layers 2  start 2 层错位 × 4 圈沿轮廓  | baseline rmse 0.2170 tip a 3.40  | 179 s
+frustum_45x4_f5_s1.5_r2    rmse 0.1149  max 1.323  time 14.3 s  tip v 306  tip a 2.01  layers 2  start 2 层错位 × 4 圈沿轮廓  | baseline rmse 0.2170 tip a 3.40  | 235 s
+frustum_45x4_f5_s1.5_r3    rmse 0.1145  max 1.376  time 14.3 s  tip v 304  tip a 2.00  layers 2  start 2 层错位 × 4 圈沿轮廓  | baseline rmse 0.2170 tip a 3.40  | 197 s
+berlin_bear_f5_s1.5        rmse 0.0428  max 0.366  time 31.5 s  tip v 232  tip a 2.00  layers 1  start 9 圈沿轮廓  | baseline rmse 0.1102 tip a 3.25  | 222 s
+berlin_bear_f5_s1.5_r2     rmse 0.0470  max 0.412  time 32.2 s  tip v 227  tip a 2.00  layers 1  start 9 圈沿轮廓  | baseline rmse 0.1102 tip a 3.25  | 203 s
+berlin_bear_f5_s1.5_r3     rmse 0.0400  max 0.348  time 31.5 s  tip v 234  tip a 2.00  layers 1  start 9 圈沿轮廓  | baseline rmse 0.1102 tip a 3.25  | 365 s
+exit 0

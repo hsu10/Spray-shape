@@ -1,0 +1,119 @@
+{
+ "name": "berlin_bear_f5_s1.5_r2",
+ "demo": "berlin_bear",
+ "options": {
+  "feed_rpm": 5.0,
+  "track_step": 1.5
+ },
+ "plan_seconds": 203.4,
+ "metrics": {
+  "rmse": 0.04704965607800721,
+  "max_err": 0.4116637706756592,
+  "height": 2.0,
+  "spray_time": 32.154,
+  "v_used": [
+   0.9966871171557873,
+   228.97412399194218
+  ],
+  "v_median": 28.06703094747978,
+  "stops": 5,
+  "tip_speed_max": 227.05130361356214,
+  "off_window": 1.0,
+  "accel_max": 1.9389697729685988,
+  "tip_accel_max": 1.999947510921046,
+  "tip_accel_p99": 1.8602634168428147,
+  "extra_accel_max": 1.3639565979126125,
+  "z_rise_max": 1.7626201650324655,
+  "tilt_max": 26.52476676141179,
+  "volume_target": 2647.7509259961357,
+  "volume_sim": 2771.9708009639735,
+  "outside": 0.020073517855457843
+ },
+ "start": "9 圈沿轮廓",
+ "starts": {
+  "64 笔平行笔画(6°)": 0.10886091786411577,
+  "52 笔平行笔画(95°)": 0.11244628581981762,
+  "9 圈沿轮廓": 0.07591931497484058
+ },
+ "layers": 1,
+ "history": [
+  0.10764064402707933,
+  0.05811085504967905,
+  0.04724243696123794,
+  0.04704965607800721
+ ],
+ "candidates": [
+  {
+   "label": "64 笔平行笔画(6°)",
+   "model_rmse": 0.10886091786411577
+  },
+  {
+   "label": "52 笔平行笔画(95°)",
+   "model_rmse": 0.11244628581981762
+  },
+  {
+   "label": "9 圈沿轮廓",
+   "model_rmse": 0.07591931497484058
+  }
+ ],
+ "baseline_metrics": {
+  "rmse": 0.11022560605325377,
+  "max_err": 0.6414437111434936,
+  "height": 2.0,
+  "spray_time": 28.372,
+  "v_used": [
+   0.6254143367021775,
+   260.89680677940936
+  ],
+  "v_median": 32.30599155058936,
+  "stops": 3,
+  "tip_speed_max": 260.508228538129,
+  "off_window": 0.9994007965880652,
+  "accel_max": 3.2470429347089196,
+  "tip_accel_max": 3.2509643016745664,
+  "tip_accel_p99": 1.904132834961217,
+  "extra_accel_max": 0.202972726372301,
+  "z_rise_max": 1.2267427669115647,
+  "tilt_max": 22.421564563997382,
+  "volume_target": 2647.7509259961357,
+  "volume_sim": 2506.2112929626405,
+  "outside": 0.03207652176535672
+ },
+ "limits": {
+  "v_top_mm_s": 500.0,
+  "a_tip_m_s2": 2.0,
+  "margin": 0.97,
+  "track_step_mm": 1.5,
+  "tilt": true,
+  "edge_weight": true,
+  "start": "auto"
+ },
+ "process": {
+  "standoff_mm": 30.0,
+  "spot_radius_mm": 4.3932154261139305,
+  "flow_mm3_s": 99.81516665166421,
+  "material": "fe",
+  "plate": [
+   0.0,
+   110.0,
+   0.0,
+   110.0
+  ],
+  "grid_mm": 0.1,
+  "solve_grid_mm": 0.5,
+  "v_experiments_mm_s": [
+   250.0,
+   500.0
+  ]
+ },
+ "settings": "三维参数(Parameter_3d.ini): nozzle_r=3.2 mm, displacement_angle=0.1 rad, k_2=5.7, a=0.05, 送粉率=5/min, volumen=2.3\n基板 x 0-110, y 0-110 mm, 喷距 30 mm, 仿真网格 0.1 mm; 喷斑半径 4.39 mm, 沉积体积流量 99.8 mm3/s\n机械臂(使用者给定): 喷嘴端点加速度 <= 2 m/s2, 喷头和喷涂点速度 <= 500 mm/s; 初始路线笔画间距 1.5 mm; 喷头跟随涂层表面法向(最大倾斜 45°), 喷嘴随涂层抬高、保持喷距\n入射角效率(粉末 fe, 各喷射角单独辨识的参数; 最后一点外推到 0): 0° 1.00, 15° 0.83, 30° 0.70, 45° 0.14, 48.7059° 0.00\n快速沉积模型: PyTorch GPU, 每 16 个 1 ms 点一批",
+ "environment": {
+  "date": "2026-12-19",
+  "git_head": "841fc1f",
+  "planner_files_modified": false,
+  "backend": "torch",
+  "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+  "python": "3.14.4",
+  "numpy": "2.5.5"
+ }
+}
