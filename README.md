@@ -20,6 +20,7 @@
 | `plan3d/cs_plan3d_animate.py` | 三维喷涂过程动画 |
 | `plan3d/cs_nc_dryrun.py` | 喷涂房的空跑程序（ISG 内核的 NC 程序，不开枪、不送粉）：检验姿态约定、TCP、控制器是否按 G93 给的时间走 |
 | `cs_track_planner.py`、`cs_track_animate.py` | 二维（截面）规划和动画 |
+| `paper/` | 论文材料：技术路线、算法、局限性和复现说明（`paper/README.md`），论文图和结果表；`run_plans.py` 跑算例，`make_figures.py` 出图 |
 | `outputs/` | 图、动画、轨迹和路线表 |
 | `legacy/` | 旧版内容，留档备查（见最后一节） |
 
@@ -42,18 +43,23 @@ python shape_control/plan3d/cs_plan3d.py --no-edge-weight # 不加权(默认竖�
 python shape_control/plan3d/cs_plan3d.py tian_40x6x1 --start rings   # 指定起点: rings 一圈圈 / passes 平行笔画 / auto(默认, 自动选); 文件名带 _rings/_passes
 python shape_control/plan3d/cs_plan3d.py frustum_45x4 --layers 2     # 指定错位叠加层数(默认按推进前沿瞬态坡度 <= 45° 自动决定); 文件名带 _L<层数>
 python shape_control/plan3d/cs_plan3d_animate.py berlin_bear   # 动画, 选项同上
-python shape_control/plan3d/cs_nc_dryrun.py --ref <实验室平板程序.NC> --out <目录>   # 空跑程序 + 中文记录单,
-                                                              # 放进子文件夹 <name>_max<最高速度>mm_s; --ref 也可用环境变量 CS_LAB_REF_NC;
-                                                              # 开头结尾和喷涂区从实验室的平板程序(--ref)读,
-                                                              # 规划轨迹默认用 tian_40x6x1 --vertical 的输出(--plan)
+python shape_control/plan3d/cs_nc_dryrun.py --ref <实验室平板程序.NC> --archive <控制柜备份> --out <输出父目录>
 ```
 
-空跑程序的所有测试动作都在实验室平板程序第一层喷涂面上方 100 mm；开枪、送粉、扫描、PLC 闭环的 M 代码都注释掉。
-它要回答的是：程序里 A/B/C 是哪种约定（从实验室程序反推是 CBA，即 P-CHAN-00112 = 2，但只验证过 C），
-T6 的 TCP 在喷嘴口还是在喷点，控制器是否按 G93 给的每段时间走。当前是 2026-12-11 的 `Trockenlauf_v3`，在 `CNC/Trockenlauf/Trockenlauf_v3_max500mm_s/`，还没在机器上跑过（文件夹名里是程序里最快的速度；旧版在 `alt_v1_max632mm_s/`、`alt_v2_max632mm_s/`）：v2 把只转姿态的段改成 G93（每次 3 s），因为按编程手册 12.20，F 只作用于进给轴组（默认 X/Y/Z），X/Y/Z 不动时姿态轴多快没有规定；另外 G93 每段至少 5 ms。v3 按喷头速度上限 500 mm/s 把第二段往返 C2 从不限速（三角形速度，最高 632 mm/s）改成最高 500 mm/s，生成时检查所有 G93 段和 G94 进给都不超过上限；照搬实验室程序的 G0 快移（按程序头 `G129` 的百分比）不在检查里。
-同时生成只读程序 `Steuerung_lesen_v3.NC`（没有运动指令）：把 CNC 版本、运动学编号、T6/T1 的刀具运动学参数（TCP）、
-有效总偏置（含机器人尺寸）和姿态角模式 `V.G.ORI_ROTATION_ANGLE`（= P-CHAN-00112，内核 V3.1.3131.0 起才有，放在最后）
-写进 `steuerung_daten.txt`。轴的加速度上限 NC 程序读不出来（`#MACHINE DATA` 只能写），只能看空跑计时。
+### 2026-12-14 · 空跑程序 v4.1 / v4.2（离线复核）
+
+v4.2 与 v4.1 的运动段逐行相同（行号不变），只把两个结果文件写到控制器固定目录 `/CIFSDev/ROBOTER/Isgnc/diagnose/`（Windows `C:\KRC\Roboter\Isgnc\diagnose\`，与内核报错日志 `cnc_err.txt` 同目录）。下文的 v4.1 说明同样适用于 v4.2。
+
+默认生成 `Trockenlauf_v4_2_max500mm_s/`，遇到同名目录会退出。参考件和备份可用环境变量
+`CS_LAB_REF_NC`、`CS_CELL_ARCHIVE` 指定。`--plan` 默认取 `outputs/plan3d_tian_40x6x1_vertical_traj.npy`。
+
+- `_T1` 含包络、姿态、C0 和 D0，随后退场并结束。对比程序 `_C1_D2` 单独包含 C1、C2、D1、D2，入口检查减速信号。两个程序均有计时版与 `_ohne_Timer` 版，文件名不切换模式。
+- 仅提取参考件的指定程序头、姿态及几何，不再带入机床数据写入和增量动作。首层以沿 X 往返的第一组长道拟合。D0 按实际段速慢放，C 组对齐单程时间后再计算加速段。按写入 NC 的坐标和 G93 时长复核平移段速度、差分加速度和时间。
+- `Steuerung_lesen_v4_1.NC` 通过刀具表取 T6、T1 数据，单列当前生效的总偏置。旧版数据采集文件含 M6，不能按无状态变更的程序处理。新版运动程序仍有 M6，需核对 M07 和现场外设状态。
+
+文件夹速度仅指计时平移段的指令峰值。离线检查不能证明 G0、HSC、KRL 预定位、外部轴及工具扫过范围的实机安全。核对启动程序、BASE、TCP、完整进退场和夹具后再由现场负责人评估。
+
+在 `shape_control/` 下用 `python -m unittest discover -s tests -p test_nc_dryrun.py -v` 运行回归测试。设置两个环境变量并备好默认轨迹后，测试会在临时目录重新生成文件，从 NC 中独立复算。
 
 示例：`dome_30x20x3`、`wedge_30x16x2.5`、`two_bumps`、`tian_40x6x1`、`frustum_45x4`、`berlin_bear`（一只直立的熊的浮雕）。
 
